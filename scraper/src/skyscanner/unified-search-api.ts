@@ -84,6 +84,7 @@ export function buildUnifiedSearchHeaders(culture: Culture): Record<string, stri
     "x-skyscanner-trustedfunnelid": viewId,
     "x-skyscanner-consent-adverts": "false",
     "x-skyscanner-skip-accommodation-carhire": "true",
+    "x-skyscanner-ads-sponsored-view-type": "ADS_SPONSORED_VIEW_DAY_VIEW",
   };
 }
 
