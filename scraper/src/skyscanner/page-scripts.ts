@@ -80,12 +80,14 @@ export interface UnifiedSearchPayload {
 interface UnifiedSearchState {
   results: Map<string, ApiItinerary>;
   agents: Map<string, ApiAgent>;
+  /** Gateway that served the create request; polls send it back, as the site does. */
+  gateway?: string;
 }
 
 /** One create (POST) or poll (GET) request. Polls sometimes return an empty list, so results are merged by id. */
 export async function requestUnifiedSearchStepInPage(args: UnifiedSearchStepArgs): Promise<UnifiedSearchStep> {
   const store = globalThis as unknown as Record<string, UnifiedSearchState | undefined>;
-  const state = (store[args.stateKey] ??= { results: new Map(), agents: new Map() });
+  const state: UnifiedSearchState = (store[args.stateKey] ??= { results: new Map(), agents: new Map() });
 
   // Reading the body is part of the transfer: a drop there is a network failure, not bad JSON.
   let text: string;
@@ -93,11 +95,12 @@ export async function requestUnifiedSearchStepInPage(args: UnifiedSearchStepArgs
     const response = await fetch(args.url, {
       method: args.method,
       body: args.body,
-      headers: args.headers,
+      headers: state.gateway ? { ...args.headers, "x-gateway-servedby": state.gateway } : args.headers,
       credentials: "include",
       signal: AbortSignal.timeout(args.timeoutMs),
     });
     if (response.status !== 200) return { httpStatus: response.status, resultCount: state.results.size };
+    state.gateway = response.headers.get("x-gateway-servedby") ?? state.gateway;
     text = await response.text();
   } catch (error) {
     const timedOut = error instanceof DOMException && error.name === "TimeoutError";
