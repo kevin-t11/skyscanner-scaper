@@ -54,6 +54,15 @@ import {
 const PAGE_SIZE = 10;
 const MAX_RESULTS = 300;
 
+type Trip = "oneway" | "return";
+
+/** Measured on prod: Skyscanner needs ~20 s to finish a return search, ~10 s for one-way. */
+const SEARCH_TIME: Record<Trip | "any", string> = {
+  oneway: "10 to 15 seconds",
+  return: "20 to 30 seconds",
+  any: "10 to 30 seconds",
+};
+
 /** Local calendar date, so "today" matches the user's clock rather than UTC. */
 const isoDate = (offsetDays: number) => {
   const d = new Date();
@@ -65,7 +74,7 @@ const subscribeToNothing = () => () => {};
 
 type Status =
   | { kind: "idle" }
-  | { kind: "loading" }
+  | { kind: "loading"; trip: Trip | null }
   | { kind: "done"; response: SearchResponse }
   | { kind: "error"; message: string };
 
@@ -73,7 +82,7 @@ type Status =
 export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null }) {
   const [from, setFrom] = useState<Place | null>(null);
   const [to, setTo] = useState<Place | null>(null);
-  const [trip, setTrip] = useState<"oneway" | "return">("oneway");
+  const [trip, setTrip] = useState<Trip>("oneway");
   const [dates, setDates] = useState<DateRange | null>({ from: isoDate(14) });
   const [cabin, setCabin] = useState<CabinClass>("economy");
   const [travellers, setTravellers] = useState<Travellers>({ adults: 1, childAges: [] });
@@ -107,7 +116,7 @@ export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null 
   async function search() {
     if (missing || !currency) return;
     if (mode === "filters" && (!from || !to || !dates)) return;
-    setStatus({ kind: "loading" });
+    setStatus({ kind: "loading", trip: mode === "url" ? null : trip });
     setPage(1);
     try {
       const res = await fetch(mode === "url" ? "/api/url" : "/api/search", {
@@ -211,7 +220,7 @@ export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null 
               <Tabs
                 variant="segment"
                 value={trip}
-                onValueChange={(v) => setTrip(v as "oneway" | "return")}
+                onValueChange={(v) => setTrip(v as Trip)}
               >
                 <TabsList className="bg-muted">
                   <TabsTrigger value="oneway">One way</TabsTrigger>
@@ -338,7 +347,7 @@ export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null 
         <section aria-live="polite" className="space-y-4">
           <div className="flex items-center gap-3 text-sm text-muted-foreground">
             <Loader variant="dots" size={16} label="Searching Skyscanner" />
-            Searching Skyscanner, usually 5 to 10 seconds
+            Searching Skyscanner, usually {SEARCH_TIME[status.trip ?? "any"]}
           </div>
           <ResultsSkeleton />
         </section>
