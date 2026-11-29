@@ -47,9 +47,6 @@ const FIRST_POLL_ONE_WAY_MS = 8_000;
 const FIRST_POLL_RETURN_MS = 14_000;
 const POLL_INTERVAL_MS = 2_000;
 
-/** A complete search is answered from memory for this long (0 = off); flight prices rarely move within minutes. */
-const RESULT_CACHE_TTL_MS = 10 * 60_000;
-
 /** Where each `/url` response is saved as JSON. */
 const OUTPUT_DIR = "output";
 
@@ -84,7 +81,6 @@ export interface AppConfig {
   firstPollOneWayMs: number;
   firstPollReturnMs: number;
   pollIntervalMs: number;
-  resultCacheTtlMs: number;
   outputDir: string;
   /** `LOGGING=enabled|disabled`; default enabled. */
   loggingEnabled: boolean;
@@ -120,7 +116,6 @@ export function loadAppConfig(env: Env = readDotEnv()): AppConfig {
     firstPollOneWayMs: positiveInt(env.FIRST_POLL_ONE_WAY_MS, FIRST_POLL_ONE_WAY_MS),
     firstPollReturnMs: positiveInt(env.FIRST_POLL_RETURN_MS, FIRST_POLL_RETURN_MS),
     pollIntervalMs: positiveInt(env.POLL_INTERVAL_MS, POLL_INTERVAL_MS),
-    resultCacheTtlMs: env.RESULT_CACHE_TTL_MS === "0" ? 0 : positiveInt(env.RESULT_CACHE_TTL_MS, RESULT_CACHE_TTL_MS),
     outputDir: OUTPUT_DIR,
     loggingEnabled: parseLoggingEnabled(env.LOGGING),
     stopWhenStable: ["enabled", "true", "on", "1"].includes((env.STOP_WHEN_STABLE ?? "").trim().toLowerCase()),

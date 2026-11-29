@@ -41,8 +41,6 @@ interface ResolvedRoute {
 }
 
 export interface SearchTimings {
-  /** True when a recent identical complete search answered this one, with no upstream request. */
-  cached: boolean;
   routeLookupMs: number;
   searchMs: number;
   firstResultsMs: number | null;
@@ -84,21 +82,10 @@ const RETRY_BUDGET_MS = 70_000;
 /** New sessions run this search once (search page + create) before taking real ones. */
 const WARM_UP_ROUTE = { from: "bom", to: "del" } as const;
 const WARM_UP_DAYS_AHEAD = 21;
-/** Raw payloads of big return searches are ~15 MB each; the oldest are dropped past this total. */
-const RESULT_CACHE_MAX_CHARS = 80_000_000;
-
-interface CachedSearch {
-  payloadJson: string;
-  places: RoutePlaces;
-  storedAt: number;
-}
 
 export class FlightSearchService implements FlightSearch {
   private readonly routeCache = new Map<string, ResolvedRoute>();
   private readonly placeCache = new Map<string, Place[]>();
-  /** Complete searches by query and currency, oldest first; sort and size are applied per request. */
-  private readonly resultCache = new Map<string, CachedSearch>();
-  private resultCacheChars = 0;
 
   constructor(
     private readonly pool: SessionPool,
@@ -107,8 +94,6 @@ export class FlightSearchService implements FlightSearch {
 
   async search(request: FlightSearchRequest, log: Logger = createLogger("search", { timed: true })): Promise<FlightSearchResult> {
     const startedAt = performance.now();
-    const cached = this.cachedResult(request, startedAt, log);
-    if (cached) return cached;
     let challengeTried = false;
     let lastError: Error | undefined;
     for (let attempt = 1; ; attempt++) {
@@ -194,7 +179,6 @@ export class FlightSearchService implements FlightSearch {
     const outcome = await this.runUnifiedSearch(session, request.query, route, request, log);
     this.pool.recordLatency(session, outcome.avgRequestMs);
     const { counts, itineraries } = rankItineraries(outcome.payloadJson, request.sort, request.maxItems, this.pool.origin);
-    if (outcome.complete && counts.received > 0) this.storeResult(request, outcome.payloadJson, places);
     const stoppedBy = outcome.complete ? "complete" : outcome.timedOut ? "deadline reached" : outcome.stable ? "stable" : "partial";
     log.info(
       `${stoppedBy} · ${counts.passed}/${counts.received} flights parsed in ${outcome.upstreamRequests} request${outcome.upstreamRequests === 1 ? "" : "s"} ` +
@@ -209,7 +193,6 @@ export class FlightSearchService implements FlightSearch {
       counts,
       itineraries,
       timings: {
-        cached: false,
         routeLookupMs,
         searchMs: outcome.elapsedMs,
         firstResultsMs: outcome.firstResultsMs,
@@ -217,51 +200,6 @@ export class FlightSearchService implements FlightSearch {
         upstreamRequests: outcome.upstreamRequests,
       },
     };
-  }
-
-  private resultCacheKey({ query, currency }: FlightSearchRequest): string {
-    const { from, to, dates, adults, childAges, cabinClass } = query;
-    return JSON.stringify([from.toUpperCase(), to.toUpperCase(), dates, adults, childAges, cabinClass, currency]);
-  }
-
-  private cachedResult(request: FlightSearchRequest, startedAt: number, log: Logger): FlightSearchResult | undefined {
-    const key = this.resultCacheKey(request);
-    const entry = this.resultCache.get(key);
-    if (!entry) return undefined;
-    const ageMs = Date.now() - entry.storedAt;
-    if (ageMs > this.config.resultCacheTtlMs) {
-      this.dropResult(key, entry);
-      return undefined;
-    }
-    const { counts, itineraries } = rankItineraries(entry.payloadJson, request.sort, request.maxItems, this.pool.origin);
-    log.info(`cached · ${counts.passed}/${counts.received} flights from a complete search ${formatDuration(ageMs)} ago`);
-    return {
-      query: request.query,
-      places: entry.places,
-      searchUrl: buildSearchUrl(this.pool.origin, request.query, entry.places),
-      complete: true,
-      counts,
-      itineraries,
-      timings: { cached: true, routeLookupMs: 0, searchMs: 0, firstResultsMs: null, totalMs: Math.round(performance.now() - startedAt), upstreamRequests: 0 },
-    };
-  }
-
-  private storeResult(request: FlightSearchRequest, payloadJson: string, places: RoutePlaces): void {
-    if (this.config.resultCacheTtlMs <= 0) return;
-    const key = this.resultCacheKey(request);
-    const previous = this.resultCache.get(key);
-    if (previous) this.dropResult(key, previous);
-    this.resultCache.set(key, { payloadJson, places, storedAt: Date.now() });
-    this.resultCacheChars += payloadJson.length;
-    for (const [oldKey, oldEntry] of this.resultCache) {
-      if (this.resultCacheChars <= RESULT_CACHE_MAX_CHARS) break;
-      this.dropResult(oldKey, oldEntry);
-    }
-  }
-
-  private dropResult(key: string, entry: CachedSearch): void {
-    this.resultCache.delete(key);
-    this.resultCacheChars -= entry.payloadJson.length;
   }
 
   /** Place codes map to the same entities forever, so routes are cached by code. */
