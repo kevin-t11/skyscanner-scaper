@@ -30,6 +30,7 @@ Chrome opens visibly on purpose: Skyscanner blocks headless Chrome. On a server 
 | `FIRST_POLL_ONE_WAY_MS` | `8000` | Wait before the first poll of a one-way search. Each poll re-downloads every flight so far, so early polls waste proxy data |
 | `FIRST_POLL_RETURN_MS` | `14000` | Same for return searches, which take longer to finish |
 | `POLL_INTERVAL_MS` | `2000` | Wait between later polls |
+| `RESULT_CACHE_TTL_MS` | `600000` | An identical complete search within this time is answered from memory, with no proxy data (`0` = off) |
 | `LOGGING` | `enabled` | One short log line per step |
 
 ## Endpoints
