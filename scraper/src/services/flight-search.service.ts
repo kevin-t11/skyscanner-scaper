@@ -194,7 +194,7 @@ export class FlightSearchService implements FlightSearch {
     const outcome = await this.runUnifiedSearch(session, request.query, route, request, log);
     this.pool.recordLatency(session, outcome.avgRequestMs);
     const { counts, itineraries } = rankItineraries(outcome.payloadJson, request.sort, request.maxItems, this.pool.origin);
-    if (outcome.complete && counts.passed > 0) this.storeResult(request, outcome.payloadJson, places);
+    if (outcome.complete && counts.received > 0) this.storeResult(request, outcome.payloadJson, places);
     const stoppedBy = outcome.complete ? "complete" : outcome.timedOut ? "deadline reached" : outcome.stable ? "stable" : "partial";
     log.info(
       `${stoppedBy} · ${counts.passed}/${counts.received} flights parsed in ${outcome.upstreamRequests} request${outcome.upstreamRequests === 1 ? "" : "s"} ` +
