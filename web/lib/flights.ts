@@ -65,6 +65,8 @@ export interface SearchRequest {
   cabinClass: CabinClass;
   adults: number;
   childAges?: number[];
+  /** Two-letter country code whose Skyscanner prices to show, e.g. `US`. */
+  market?: string;
   currency: string;
   max: number;
   sort: SortOrder;
@@ -74,7 +76,7 @@ export interface SearchResponse {
   status: "pass" | "fail";
   timeElapsedMs: number;
   /** `currency` is missing from scrapers that predate it, which price in INR. */
-  request: { searchUrl?: string; currency?: string };
+  request: { searchUrl?: string; market?: string; currency?: string };
   result: {
     complete: boolean;
     counts: { total: number; failed: number; returned: number };

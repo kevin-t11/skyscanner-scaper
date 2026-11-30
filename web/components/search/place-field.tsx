@@ -17,10 +17,12 @@ interface PlaceFieldProps {
   direction: "from" | "to";
   value: Place | null;
   onChange: (place: Place | null) => void;
+  /** Skyscanner market (country code) to suggest places for. */
+  market: string | null;
 }
 
 /** City or airport picker backed by Skyscanner's autocomplete. The value is the place code. */
-export function PlaceField({ label, direction, value, onChange }: PlaceFieldProps) {
+export function PlaceField({ label, direction, value, onChange, market }: PlaceFieldProps) {
   const [query, setQuery] = useState(value ? value.name : "");
   const [places, setPlaces] = useState<Place[]>(value ? [value] : []);
   const [loading, setLoading] = useState(false);
@@ -49,7 +51,7 @@ export function PlaceField({ label, direction, value, onChange }: PlaceFieldProp
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/places?${new URLSearchParams({ q, type: direction })}`, { signal: controller.signal });
+        const res = await fetch(`/api/places?${new URLSearchParams({ q, type: direction, ...(market ? { market } : {}) })}`, { signal: controller.signal });
         const body = (await res.json()) as { places?: Place[] };
         const next = (body.places ?? []).filter((place, i, all) => all.findIndex((p) => p.code === place.code) === i);
         cache.current.set(q.toLowerCase(), next);
@@ -64,7 +66,7 @@ export function PlaceField({ label, direction, value, onChange }: PlaceFieldProp
       controller.abort();
       clearTimeout(timer);
     };
-  }, [query, direction, value]);
+  }, [query, direction, value, market]);
 
   return (
     <div className="min-w-0 space-y-1.5">

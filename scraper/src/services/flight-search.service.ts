@@ -9,6 +9,7 @@ import { rankItineraries, type ItineraryCounts } from "../parsers/itinerary-norm
 import { lookupRouteEntitiesInPage, toPageExpression, type RouteLookupResult } from "../skyscanner/page-scripts";
 import { isChallengeUrl, solvePressAndHold } from "../skyscanner/px-challenge";
 import { autosuggestInPage, normalizePlaces, pickPlace, type AutosuggestResult, type Place } from "../skyscanner/places";
+import type { Market } from "../config/markets";
 import { buildSearchPath, buildSearchUrl, type FlightSearchQuery } from "../parsers/search-url";
 import {
   buildUnifiedSearchBody,
@@ -23,7 +24,9 @@ export interface FlightSearchRequest {
   query: FlightSearchQuery;
   maxItems: number;
   sort: SortOrder;
-  /** ISO 4217 code the prices come back in, e.g. `INR`. */
+  /** Skyscanner market the search is priced for; its `host` is used for links. */
+  market: Market;
+  /** ISO 4217 code the prices come back in, e.g. `INR`; Skyscanner converts when it differs from the market's. */
   currency: string;
   /** The website search, fetched when autocomplete does not know a code exactly (e.g. `DXBA`). */
   pathAndQuery: string;
@@ -64,7 +67,7 @@ export interface FlightSearch {
   /** `log` receives one line per step (session, route lookup, each poll); defaults to a `search` logger. */
   search(request: FlightSearchRequest, log?: Logger): Promise<FlightSearchResult>;
   /** Autocomplete for the "From" (`isDestination` false) or "To" box. */
-  suggestPlaces(text: string, isDestination: boolean): Promise<Place[]>;
+  suggestPlaces(text: string, isDestination: boolean, market: Market): Promise<Place[]>;
 }
 
 /** Skyscanner answers a poll in ~1-2 s; a request hanging past this is a dead proxy connection. */
@@ -154,10 +157,10 @@ export class FlightSearchService implements FlightSearch {
     if (outcome.httpStatus !== 200) throw new UpstreamError(`search API returned HTTP ${outcome.httpStatus}`);
   }
 
-  async suggestPlaces(text: string, isDestination: boolean): Promise<Place[]> {
+  async suggestPlaces(text: string, isDestination: boolean, market: Market): Promise<Place[]> {
     const session = await this.pool.acquire();
     try {
-      return await session.run(() => this.placesOnSession(session, text, isDestination));
+      return await session.run(() => this.placesOnSession(session, text, isDestination, market));
     } catch (error) {
       if (error instanceof SessionBlockedError || error instanceof SessionNetworkError || error instanceof BrowserError) {
         this.pool.retire(session, (error as Error).message);
@@ -178,7 +181,7 @@ export class FlightSearchService implements FlightSearch {
 
     const outcome = await this.runUnifiedSearch(session, request.query, route, request, log);
     this.pool.recordLatency(session, outcome.avgRequestMs);
-    const { counts, itineraries } = rankItineraries(outcome.payloadJson, request.sort, request.maxItems, this.pool.origin);
+    const { counts, itineraries } = rankItineraries(outcome.payloadJson, request.sort, request.maxItems, `https://${request.market.host}`);
     const stoppedBy = outcome.complete ? "complete" : outcome.timedOut ? "deadline reached" : outcome.stable ? "stable" : "partial";
     log.info(
       `${stoppedBy} · ${counts.passed}/${counts.received} flights parsed in ${outcome.upstreamRequests} request${outcome.upstreamRequests === 1 ? "" : "s"} ` +
@@ -188,7 +191,7 @@ export class FlightSearchService implements FlightSearch {
     return {
       query: request.query,
       places,
-      searchUrl: buildSearchUrl(this.pool.origin, request.query, places),
+      searchUrl: buildSearchUrl(`https://${request.market.host}`, request.query, places),
       complete: outcome.complete,
       counts,
       itineraries,
@@ -214,8 +217,8 @@ export class FlightSearchService implements FlightSearch {
     const lookupStartedAt = performance.now();
 
     const [from, to] = await Promise.all([
-      this.placesOnSession(session, query.from, false).then((places) => pickPlace(places, query.from)),
-      this.placesOnSession(session, query.to, true).then((places) => pickPlace(places, query.to)),
+      this.placesOnSession(session, query.from, false, request.market).then((places) => pickPlace(places, query.from)),
+      this.placesOnSession(session, query.to, true, request.market).then((places) => pickPlace(places, query.to)),
     ]);
 
     let resolved: ResolvedRoute;
@@ -245,14 +248,13 @@ export class FlightSearchService implements FlightSearch {
   }
 
   /** Autocomplete suggestions for `text`; blocks and network failures are the session's, like a search. */
-  private async placesOnSession(session: BrowserSession, text: string, isDestination: boolean): Promise<Place[]> {
-    const cacheKey = `${isDestination ? "to" : "from"}|${text.trim().toLowerCase()}`;
+  private async placesOnSession(session: BrowserSession, text: string, isDestination: boolean, market: Market): Promise<Place[]> {
+    const cacheKey = `${market.code}|${market.locale}|${isDestination ? "to" : "from"}|${text.trim().toLowerCase()}`;
     const cached = this.placeCache.get(cacheKey);
     if (cached) return cached;
     session.upstreamRequests++;
-    const { market, locale } = this.config;
     const result = await session.browser.evaluate<AutosuggestResult>(
-      toPageExpression(autosuggestInPage, { market, locale, text: text.trim(), isDestination, timeoutMs: PLACES_TIMEOUT_MS }),
+      toPageExpression(autosuggestInPage, { market: market.code, locale: market.locale, text: text.trim(), isDestination, timeoutMs: PLACES_TIMEOUT_MS }),
     );
     if (result.failure === "network") throw new SessionNetworkError("place autocomplete failed: network error");
     if (result.failure === "timeout") throw new SessionNetworkError(`place autocomplete timed out after ${PLACES_TIMEOUT_MS} ms`);
@@ -297,13 +299,13 @@ export class FlightSearchService implements FlightSearch {
     request: FlightSearchRequest,
     log: Logger,
   ): Promise<UnifiedSearchOutcome> {
-    const { market, locale, searchDeadlineMs, firstPollOneWayMs, firstPollReturnMs, pollIntervalMs } = this.config;
-    const { currency } = request;
+    const { searchDeadlineMs, firstPollOneWayMs, firstPollReturnMs, pollIntervalMs } = this.config;
+    const { currency, market } = request;
     const outcome = await runUnifiedSearch(
       session.browser,
       {
         endpoint: UNIFIED_SEARCH_ENDPOINT,
-        headers: buildUnifiedSearchHeaders({ market, locale, currency }),
+        headers: buildUnifiedSearchHeaders({ market: market.code, locale: market.locale, currency }),
         body: buildUnifiedSearchBody(query, route),
         deadlineMs: searchDeadlineMs,
         pollIntervalMs,

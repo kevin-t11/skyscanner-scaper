@@ -50,7 +50,7 @@ export function parseSearchUrl(searchUrl: string): ParsedSearchUrl {
   } catch {
     throw new InvalidSearchUrlError("url is not a valid URL");
   }
-  if (!/(^|\.)skyscanner\.[a-z.]+$/.test(url.hostname)) {
+  if (!/(^|\.)(skyscanner\.[a-z.]+|tianxun\.com)$/.test(url.hostname)) {
     throw new InvalidSearchUrlError("url must be a skyscanner domain");
   }
 
