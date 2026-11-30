@@ -17,18 +17,18 @@ const REGION_CURRENCY: Record<string, string> = {
 export const regionCurrency = (region: string | null | undefined) =>
   (region && REGION_CURRENCY[region.toUpperCase()]) || null;
 
-/** The region of the browser's first language with a known currency, e.g. `en-IN` → IN, `de` → DE. */
-export function browserRegion(): string | null {
+/** The regions of the browser's languages, in order, e.g. `["en-IN", "de"]` → `["IN", "DE"]`. */
+function browserRegions(): string[] {
   const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
-  for (const language of languages) {
-    const region = new Intl.Locale(language).maximize().region;
-    if (regionCurrency(region)) return region ?? null;
-  }
-  return null;
+  return languages.flatMap((language) => new Intl.Locale(language).maximize().region ?? []);
 }
 
-/** The currency of the browser's region, e.g. `en-IN` → INR, `de` → EUR. */
-export const browserCurrency = (): string => regionCurrency(browserRegion()) ?? FALLBACK_CURRENCY;
+/** The region of the browser's first language, e.g. `pl-PL` → PL; the scraper checks it is a market. */
+export const browserRegion = (): string | null => browserRegions()[0] ?? null;
+
+/** The currency of the browser's first region with a known one, e.g. `en-IN` → INR, `de` → EUR. */
+export const browserCurrency = (): string =>
+  browserRegions().map(regionCurrency).find(Boolean) ?? FALLBACK_CURRENCY;
 
 const currencyNames = new Intl.DisplayNames("en", { type: "currency" });
 export const currencyName = (code: string) => currencyNames.of(code) ?? code;
