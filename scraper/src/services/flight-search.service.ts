@@ -86,6 +86,13 @@ const RETRY_BUDGET_MS = 70_000;
 const WARM_UP_ROUTE = { from: "bom", to: "del" } as const;
 const WARM_UP_DAYS_AHEAD = 21;
 
+/** A 403 after some results: retried elsewhere, with the flights found so far kept in case no retry finishes. */
+class BlockedMidSearchError extends SessionBlockedError {
+  constructor(readonly partial: FlightSearchResult) {
+    super("search API returned 403 mid-search");
+  }
+}
+
 export class FlightSearchService implements FlightSearch {
   private readonly routeCache = new Map<string, ResolvedRoute>();
   private readonly placeCache = new Map<string, Place[]>();
@@ -99,11 +106,16 @@ export class FlightSearchService implements FlightSearch {
     const startedAt = performance.now();
     let challengeTried = false;
     let lastError: Error | undefined;
+    let partial: FlightSearchResult | undefined;
     for (let attempt = 1; ; attempt++) {
       const retryWaitMs = RETRY_BUDGET_MS - this.config.searchDeadlineMs - (performance.now() - startedAt);
-      const session = await this.pool.acquire(lastError ? Math.max(1, retryWaitMs) : undefined).catch((error) => {
+      let session: BrowserSession;
+      try {
+        session = await this.pool.acquire(lastError ? Math.max(1, retryWaitMs) : undefined);
+      } catch (error) {
+        if (partial) return partial;
         throw lastError ?? error;
-      });
+      }
       log.info(`session ${session.id} acquired${attempt > 1 ? ` (retry ${attempt - 1})` : ""}`);
       try {
         const result = await session.run(() => this.searchOnSession(session, request, startedAt, log));
@@ -130,8 +142,14 @@ export class FlightSearchService implements FlightSearch {
         log.warn(`session ${session.id} failed: ${(error as Error).message}`);
         this.pool.retire(session, (error as Error).message);
         lastError = error as Error;
+        if (error instanceof BlockedMidSearchError && error.partial.counts.received >= (partial?.counts.received ?? 0)) {
+          partial = error.partial;
+        }
         const elapsedMs = performance.now() - startedAt;
-        if (attempt >= MAX_ATTEMPTS || elapsedMs + this.config.searchDeadlineMs > RETRY_BUDGET_MS) throw error;
+        if (attempt >= MAX_ATTEMPTS || elapsedMs + this.config.searchDeadlineMs > RETRY_BUDGET_MS) {
+          if (partial) return partial;
+          throw error;
+        }
       }
     }
   }
@@ -188,7 +206,7 @@ export class FlightSearchService implements FlightSearch {
         `(${outcome.avgRequestMs} ms each) · search ${formatDuration(outcome.elapsedMs)}` +
         (outcome.firstResultsMs === null ? "" : `, first results ${formatDuration(outcome.firstResultsMs)}`),
     );
-    return {
+    const result: FlightSearchResult = {
       query: request.query,
       places,
       searchUrl: buildSearchUrl(`https://${request.market.host}`, request.query, places),
@@ -203,6 +221,8 @@ export class FlightSearchService implements FlightSearch {
         upstreamRequests: outcome.upstreamRequests,
       },
     };
+    if (outcome.httpStatus === 403) throw new BlockedMidSearchError(result);
+    return result;
   }
 
   /** Place codes map to the same entities forever, so routes are cached by code. */
@@ -325,9 +345,8 @@ export class FlightSearchService implements FlightSearch {
     session.upstreamRequests += outcome.upstreamRequests;
 
     if (outcome.httpStatus === 403) {
-      // Blocked before any results: retry elsewhere. Blocked mid-search: keep what we have, retire the session.
+      // Blocked before any results: retry elsewhere. Blocked mid-search: the caller retries with the partial list kept.
       if (outcome.resultCount === 0) throw new SessionBlockedError("search API returned 403");
-      this.pool.retire(session, "search API returned 403 mid-search");
     } else if (outcome.failure === "malformed") {
       // Skyscanner's fault, not the session's: keep the session and any results already merged.
       if (outcome.resultCount === 0) throw new UpstreamError("search API returned invalid JSON");
