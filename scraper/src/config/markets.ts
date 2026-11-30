@@ -135,5 +135,8 @@ export function marketFor(code: string): Market {
 export function marketForHost(hostname: string): Market | null {
   const host = hostname.toLowerCase().replace(/^(?!www\.|[a-z]{2}\.skyscanner\.)/, "www.");
   const code = SITE_MAIN_MARKET[host] ?? Object.keys(MARKETS).find((market) => marketFor(market).host === host);
-  return code ? marketFor(code) : null;
+  if (code) return marketFor(code);
+  // Other country domains, e.g. www.skyscanner.gr (GR's main site is gr.skyscanner.com).
+  const country = /^www\.skyscanner\.(?:com?\.)?([a-z]{2})$/.exec(host)?.[1]?.toUpperCase();
+  return country && Object.hasOwn(MARKETS, country) ? marketFor(country) : null;
 }
