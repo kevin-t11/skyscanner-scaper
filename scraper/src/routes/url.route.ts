@@ -17,7 +17,7 @@ import type { FlightSearchRequest, FlightSearchResult, RoutePlaces, SearchTiming
 import { SORT_ORDERS, type Itinerary, type SortOrder } from "../types/itinerary";
 import { parseSearchUrl, type FlightSearchQuery } from "../parsers/search-url";
 import { SKYSCANNER_SITE } from "../config/app-config";
-import { marketCode, marketFor, marketForHost } from "../config/markets";
+import { LOCALES, marketCode, marketFor, marketForHost } from "../config/markets";
 import type { RouteContext } from "./route-context";
 
 // ── request ──
@@ -26,7 +26,6 @@ const DEFAULT_MAX_ITEMS = 50;
 const MAX_ITEMS_LIMIT = 1_000;
 const DEFAULT_SORT: SortOrder = "best";
 const CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
-const LOCALE = /^[a-z]{2}-[A-Z]{2}$/;
 
 export class InvalidRequestError extends Error {}
 
@@ -57,10 +56,10 @@ export function parseListOptions(
     throw new InvalidRequestError(`\`sort\` must be one of ${SORT_ORDERS.join(", ")}`);
   }
   const code = isBlank(input.market) ? defaultMarket : typeof input.market === "string" ? marketCode(input.market) : null;
-  if (!code) throw new InvalidRequestError("`market` must be a two-letter country code, e.g. IN, US, UK, AE");
+  if (!code) throw new InvalidRequestError("`market` must be a Skyscanner market (country code), e.g. IN, US, UK, AE");
   const market = marketFor(code);
   const locale = isBlank(input.locale) ? market.locale : typeof input.locale === "string" ? input.locale.trim() : "";
-  if (!LOCALE.test(locale)) throw new InvalidRequestError("`locale` must look like en-GB");
+  if (!LOCALES.has(locale)) throw new InvalidRequestError("`locale` must be a Skyscanner locale, e.g. en-GB, en-US, de-DE");
   const currency = isBlank(input.currency) ? market.currency : typeof input.currency === "string" ? input.currency.trim().toUpperCase() : "";
   if (!CURRENCIES.has(currency)) throw new InvalidRequestError("`currency` must be an ISO 4217 code, e.g. INR, USD, EUR");
   return { maxItems, sort: sort as SortOrder, currency, market: { ...market, locale } };
