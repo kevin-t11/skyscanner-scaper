@@ -121,7 +121,7 @@ export class FlightSearchService implements FlightSearch {
         const result = await session.run(() => this.searchOnSession(session, request, startedAt, log));
         this.pool.recordSuccess(session);
         // A retry that ran out of time with fewer flights than the blocked attempt is worse than what we have.
-        return partial && !result.complete && result.counts.received < partial.counts.received ? partial : result;
+        return partial && !result.complete && result.counts.passed < partial.counts.passed ? partial : result;
       } catch (error) {
         // Blocks, network failures (e.g. a dead sticky proxy) and browser failures (crash, lost CDP
         // connection) are tied to this session: retire it and retry on a fresh one with a new IP.
@@ -146,7 +146,7 @@ export class FlightSearchService implements FlightSearch {
         log.warn(`session ${session.id} failed: ${(error as Error).message}`);
         this.pool.retire(session, (error as Error).message);
         lastError = error as Error;
-        if (error instanceof BlockedMidSearchError && error.partial.counts.received >= (partial?.counts.received ?? 0)) {
+        if (error instanceof BlockedMidSearchError && error.partial.counts.passed >= (partial?.counts.passed ?? 0)) {
           partial = error.partial;
         }
         const elapsedMs = performance.now() - startedAt;
