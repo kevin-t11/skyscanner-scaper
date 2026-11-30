@@ -120,13 +120,17 @@ export class FlightSearchService implements FlightSearch {
       try {
         const result = await session.run(() => this.searchOnSession(session, request, startedAt, log));
         this.pool.recordSuccess(session);
-        return result;
+        // A retry that ran out of time with fewer flights than the blocked attempt is worse than what we have.
+        return partial && !result.complete && result.counts.received < partial.counts.received ? partial : result;
       } catch (error) {
         // Blocks, network failures (e.g. a dead sticky proxy) and browser failures (crash, lost CDP
         // connection) are tied to this session: retire it and retry on a fresh one with a new IP.
         const retryable =
           error instanceof SessionBlockedError || error instanceof SessionNetworkError || error instanceof BrowserError;
-        if (!retryable) throw error;
+        if (!retryable) {
+          if (partial) return partial;
+          throw error;
+        }
         // A "Press & Hold" page is solved once per request, only while no other search uses the page
         // (solving navigates it); on success the same session is kept.
         // Only worth it when no other warm session exists: solving takes ~15-30 s, a retry elsewhere a few.
