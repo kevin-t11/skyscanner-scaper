@@ -40,7 +40,7 @@ import { DateField } from "@/components/search/date-field";
 import { PlaceField } from "@/components/search/place-field";
 import { ResultCard } from "@/components/search/result-card";
 import { ResultsSkeleton } from "@/components/search/results-skeleton";
-import { browserCurrency } from "@/lib/currency";
+import { browserCurrency, browserRegion } from "@/lib/currency";
 import {
   CABIN_LABELS,
   sortItineraries,
@@ -78,8 +78,11 @@ type Status =
   | { kind: "done"; response: SearchResponse }
   | { kind: "error"; message: string };
 
-/** `defaultCurrency` comes from the visitor's IP country; the browser language is the fallback. */
-export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null }) {
+/**
+ * `country` (the visitor's IP country) picks the Skyscanner market, so prices are that country's own;
+ * `defaultCurrency` is its currency. The browser language is the fallback for both.
+ */
+export function SearchApp({ country, defaultCurrency }: { country: string | null; defaultCurrency: string | null }) {
   const [from, setFrom] = useState<Place | null>(null);
   const [to, setTo] = useState<Place | null>(null);
   const [trip, setTrip] = useState<Trip>("oneway");
@@ -90,6 +93,8 @@ export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null 
   const detectedCurrency = useSyncExternalStore(subscribeToNothing, browserCurrency, () => null);
   const [pickedCurrency, setPickedCurrency] = useState<string | null>(null);
   const currency = pickedCurrency ?? defaultCurrency ?? detectedCurrency;
+  const detectedRegion = useSyncExternalStore(subscribeToNothing, browserRegion, () => null);
+  const market = country ?? detectedRegion;
   const [sort, setSort] = useState<SortOrder>("best");
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -124,7 +129,7 @@ export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null 
         headers: { "content-type": "application/json" },
         body: JSON.stringify(
           mode === "url"
-            ? { url: url.trim(), currency, max: MAX_RESULTS, sort: "best" }
+            ? { url: url.trim(), ...(market ? { market } : {}), currency, max: MAX_RESULTS, sort: "best" }
             : {
                 from: from!.code,
                 to: to!.code,
@@ -135,6 +140,7 @@ export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null 
                 cabinClass: cabin,
                 adults: travellers.adults,
                 ...(travellers.childAges.length ? { childAges: travellers.childAges } : {}),
+                ...(market ? { market } : {}),
                 currency,
                 max: MAX_RESULTS,
                 sort: "best",
@@ -294,6 +300,7 @@ export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null 
                 direction="from"
                 value={from}
                 onChange={setFrom}
+                market={market}
               />
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -318,6 +325,7 @@ export function SearchApp({ defaultCurrency }: { defaultCurrency: string | null 
                 direction="to"
                 value={to}
                 onChange={setTo}
+                market={market}
               />
               <div className="space-y-1.5">
                 <span className="block text-xs text-muted-foreground">

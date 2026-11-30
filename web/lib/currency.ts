@@ -17,15 +17,18 @@ const REGION_CURRENCY: Record<string, string> = {
 export const regionCurrency = (region: string | null | undefined) =>
   (region && REGION_CURRENCY[region.toUpperCase()]) || null;
 
-/** The currency of the browser's first language with a known region, e.g. `en-IN` → INR, `de` → EUR. */
-export function browserCurrency(): string {
+/** The region of the browser's first language with a known currency, e.g. `en-IN` → IN, `de` → DE. */
+export function browserRegion(): string | null {
   const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
   for (const language of languages) {
-    const currency = regionCurrency(new Intl.Locale(language).maximize().region);
-    if (currency) return currency;
+    const region = new Intl.Locale(language).maximize().region;
+    if (regionCurrency(region)) return region ?? null;
   }
-  return FALLBACK_CURRENCY;
+  return null;
 }
+
+/** The currency of the browser's region, e.g. `en-IN` → INR, `de` → EUR. */
+export const browserCurrency = (): string => regionCurrency(browserRegion()) ?? FALLBACK_CURRENCY;
 
 const currencyNames = new Intl.DisplayNames("en", { type: "currency" });
 export const currencyName = (code: string) => currencyNames.of(code) ?? code;

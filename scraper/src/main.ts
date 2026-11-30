@@ -19,7 +19,7 @@ const server = createHttpServer(flightSearch, () => pool.health(), {
   outputDir: config.outputDir,
 });
 log.info(
-  `listening on http://${server.hostname}:${server.port} · ${config.skyscannerHost} (${config.market}/${config.currency}) · ` +
+  `listening on http://${server.hostname}:${server.port} · ${config.skyscannerHost} (default market ${config.market}) · ` +
     `pool ${config.poolSize} · output ${config.outputDir}`,
 );
 void pool.start().then(() => log.info("first browser session ready, accepting searches"));

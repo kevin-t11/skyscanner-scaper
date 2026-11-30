@@ -12,7 +12,7 @@ export default async function SearchPage() {
     <>
       <SiteHeader />
       <main>
-        <SearchApp defaultCurrency={regionCurrency(country)} />
+        <SearchApp country={country} defaultCurrency={regionCurrency(country)} />
       </main>
     </>
   );

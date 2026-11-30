@@ -7,7 +7,10 @@ import { existsSync } from "node:fs";
 import { parseLoggingEnabled } from "../utils/logger";
 import { readDotEnv } from "./dotenv";
 
-/** Skyscanner site and market every session uses; results are priced in this currency. */
+/**
+ * The Skyscanner site every browser sits on, and the default market for requests without `market`.
+ * Each request picks its own market, currency and locale (see `markets.ts`); the site does not change prices.
+ */
 export const SKYSCANNER_SITE = {
   host: "www.skyscanner.co.in",
   market: "IN",
@@ -15,7 +18,8 @@ export const SKYSCANNER_SITE = {
   currency: "INR",
 } as const;
 
-// Other Skyscanner sites (from the "International Sites" selector); swap one in for the object above.
+// Other Skyscanner sites (from the "International Sites" selector). Some redirect proxy IPs to another
+// country's site (e.g. .com → .fr), which the pool rejects; .co.in does not.
 // Skyscanner uses "UK" (not "GB") as the United Kingdom market code.
 // { host: "www.skyscanner.co.in", market: "IN", locale: "en-GB", currency: "INR" } // India
 // { host: "www.skyscanner.com", market: "US", locale: "en-US", currency: "USD" } // USA

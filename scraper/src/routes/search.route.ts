@@ -1,12 +1,12 @@
 /**
  * `POST /search`: a flight search from explicit fields instead of a Skyscanner URL.
  *   { "from": "BOM", "to": "NYCA", "departDate": "2026-12-15", "returnDate": "2026-12-22",
- *     "cabinClass": "economy", "adults": 1, "childAges": [0, 7], "currency": "INR", "max": 50, "sort": "best" }
+ *     "cabinClass": "economy", "adults": 1, "childAges": [0, 7], "market": "IN", "currency": "INR", "max": 50, "sort": "best" }
+ * `market` (two-letter country code, default IN) sets the prices; `currency` and `locale` default to the market's own.
  * `childAges` has one age (0-17) per child; under 2 is an infant on an adult's lap.
  * `from` / `to` are Skyscanner place codes (airport `BOM`, city `NYCA`); find them with `GET /places`.
  * Same response envelope as `/url`; `request.searchUrl` is the same search on the website.
  */
-import { SKYSCANNER_SITE } from "../config/app-config";
 import { buildSearchPath, type CabinClass } from "../parsers/search-url";
 import type { RouteContext } from "./route-context";
 import {
@@ -14,6 +14,7 @@ import {
   describeListOptions,
   InvalidRequestError,
   parseListOptions,
+  summarizeListOptions,
   textOrNull,
   type ParsedSearchRequest,
   type RawSearchInput,
@@ -91,7 +92,11 @@ function parseFieldsRequest(input: RawSearchInput): ParsedSearchRequest {
   const pathAndQuery = buildSearchPath(query, { from: null, to: null });
   return {
     request: { query, pathAndQuery, ...options },
-    summary: { searchUrl: `https://${SKYSCANNER_SITE.host}${pathAndQuery}`, from, to, departDate, returnDate, cabinClass: cabinName as string, adults, childAges, maxItems: options.maxItems, sorting: options.sort, currency: options.currency },
+    summary: {
+      searchUrl: `https://${options.market.host}${pathAndQuery}`,
+      from, to, departDate, returnDate, cabinClass: cabinName as string, adults, childAges,
+      ...summarizeListOptions(options),
+    },
   };
 }
 
@@ -109,7 +114,7 @@ const describeFieldsInput = (input: RawSearchInput): SearchRequestSummary => ({
 export const createSearchRoute = (context: RouteContext) =>
   createFlightSearchRoute(context, {
     path: "/search",
-    logFields: ["from", "to", "departDate", "returnDate", "cabinClass", "adults", "childAges", "currency", "sort", "max"],
+    logFields: ["from", "to", "departDate", "returnDate", "cabinClass", "adults", "childAges", "market", "currency", "sort", "max"],
     parse: parseFieldsRequest,
     describe: describeFieldsInput,
   });
