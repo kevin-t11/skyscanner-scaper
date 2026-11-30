@@ -110,11 +110,18 @@ const SITE_MAIN_MARKET: Record<string, string> = {
   "www.espanol.skyscanner.com": "MX",
 };
 
-/** Normalizes a market or country code (`gb` → `UK`); `null` when Skyscanner has no such market. */
+/** The international site's market, for countries Skyscanner has no market for (e.g. Jersey). */
+const INTERNATIONAL_MARKET = "UK";
+const REGION_NAMES = new Intl.DisplayNames("en", { type: "region" });
+
+/** Normalizes a market or country code (`gb` → `UK`); `null` when it is not a country. */
 export function marketCode(value: string): string | null {
   const code = value.trim().toUpperCase();
   const market = code === "GB" ? "UK" : code;
-  return Object.hasOwn(MARKETS, market) ? market : null;
+  if (Object.hasOwn(MARKETS, market)) return market;
+  // Two letters, not user-assigned (AA, QM-QZ, XA-XZ, ZZ) or a grouping (EU, EZ, UN).
+  const isCountry = /^[A-Z]{2}$/.test(code) && !/^(AA|Q[M-Z]|X[A-Z]|ZZ|EU|EZ|UN)$/.test(code) && REGION_NAMES.of(code) !== code;
+  return isCountry ? INTERNATIONAL_MARKET : null;
 }
 
 /** The market for a code returned by `marketCode`. */

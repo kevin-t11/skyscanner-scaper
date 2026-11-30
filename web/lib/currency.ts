@@ -20,7 +20,10 @@ export const regionCurrency = (region: string | null | undefined) =>
 /** The regions of the browser's languages, in order, e.g. `["en-IN", "de"]` → `["IN", "DE"]`. */
 function browserRegions(): string[] {
   const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
-  return languages.flatMap((language) => new Intl.Locale(language).maximize().region ?? []);
+  return languages.flatMap((language) => {
+    const region = new Intl.Locale(language).maximize().region;
+    return region && /^[A-Z]{2}$/.test(region) ? [region] : []; // not UN areas such as `419`
+  });
 }
 
 /** The region of the browser's first language, e.g. `pl-PL` → PL; the scraper checks it is a market. */
