@@ -103,7 +103,7 @@ export function SearchApp({ country, defaultCurrency }: { country: string | null
 
   const missing =
     mode === "url"
-      ? /^https:\/\/(www\.)?skyscanner\.[a-z.]+\/transport\/flights\//i.test(
+      ? /^https:\/\/([a-z]+\.)*(skyscanner\.[a-z.]+|tianxun\.com)\/transport\/flights\//i.test(
           url.trim(),
         )
         ? null
