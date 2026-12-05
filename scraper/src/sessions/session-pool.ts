@@ -15,8 +15,11 @@ import { BrowserSession } from "./browser-session";
 
 const LAUNCH_RETRY_BACKOFF_MS = [1_000, 5_000, 15_000, 60_000];
 const DEFAULT_ACQUIRE_TIMEOUT_MS = 30_000;
-/** A session whose requests average this slow, and 2x slower than the pool, is replaced. */
-const SLOW_REQUEST_MS = 3_000;
+/**
+ * A session whose unchanged polls (~0.4 KB, ~0.3 s) average this slow, and 2x slower than the pool,
+ * is replaced. Polls that carry flights are not compared: their time grows with the search's size.
+ */
+const SLOW_REQUEST_MS = 1_500;
 /** A `{slot}` IP whose browser was blocked or retired rests this long before it is used again. */
 const SLOT_COOLDOWN_MS = 30 * 60_000;
 const log = createLogger("pool");

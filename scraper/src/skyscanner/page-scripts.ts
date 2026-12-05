@@ -71,6 +71,8 @@ export interface UnifiedSearchStep {
   sessionId?: string;
   /** Distinct itineraries merged so far, across all steps. */
   resultCount: number;
+  /** False when Skyscanner answered `*_not_modified`: nothing changed since the last poll, ~0.4 KB sent. */
+  changed?: boolean;
 }
 
 export interface UnifiedSearchPayload {
@@ -131,6 +133,7 @@ export async function requestUnifiedSearchStepInPage(args: UnifiedSearchStepArgs
     status: data.context?.status,
     sessionId: data.context?.sessionId,
     resultCount: state.results.size,
+    changed: !data.itineraries?.context?.status?.endsWith("_not_modified"),
   };
 }
 

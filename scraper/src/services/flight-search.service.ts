@@ -147,7 +147,8 @@ export class FlightSearchService implements FlightSearch {
         );
         this.pool.recordSuccess(session);
         // A retry that ran out of time with fewer flights than the blocked attempt is worse than what we have.
-        return partial && !result.complete && result.counts.passed < partial.counts.passed ? partial : result;
+        // A resumed search that ends with fewer flights (e.g. none, after a "not modified" answer) keeps the earlier ones.
+    return partial && (!result.complete || result.counts.passed === 0) && result.counts.passed < partial.counts.passed ? partial : result;
       } catch (error) {
         // Blocks, network failures (e.g. a dead sticky proxy) and browser failures (crash, lost CDP
         // connection) are tied to this session: retire it and retry on a fresh one with a new IP.
@@ -232,7 +233,7 @@ export class FlightSearchService implements FlightSearch {
     const routeLookupMs = Math.round(performance.now() - lookupStartedAt);
 
     const outcome = await this.runUnifiedSearch(session, route, request, attempt, log);
-    this.pool.recordLatency(session, outcome.avgRequestMs);
+    this.pool.recordLatency(session, outcome.unchangedPollMs);
     const { counts, itineraries } = rankItineraries(outcome.payloadJson, request.sort, request.maxItems, `https://${request.market.host}`);
     const stoppedBy = outcome.complete ? "complete" : outcome.timedOut ? "deadline reached" : outcome.stable ? "stable" : "partial";
     log.info(
@@ -256,7 +257,7 @@ export class FlightSearchService implements FlightSearch {
         attempts: attempt.number,
       },
     };
-    if (outcome.httpStatus === 403) throw new BlockedMidSearchError(result, outcome.sessionId);
+    if (outcome.httpStatus === 403) throw new BlockedMidSearchError(result, outcome.resumeSessionId);
     return result;
   }
 
@@ -397,7 +398,9 @@ export class FlightSearchService implements FlightSearch {
       if (outcome.resultCount === 0) throw new UpstreamError("search API returned invalid JSON");
     } else if (outcome.failure === "network") {
       // A dead proxy connection mid-search leaves a partial list; a fresh session usually completes it.
-      if (outcome.sessionId) throw new NetworkMidSearchError("search API unreachable: network error mid-search", outcome.sessionId);
+      if (outcome.resumeSessionId) {
+        throw new NetworkMidSearchError("search API unreachable: network error mid-search", outcome.resumeSessionId);
+      }
       throw new SessionNetworkError("search API unreachable: network error");
     } else if (outcome.httpStatus !== 200) {
       throw new UpstreamError(`search API returned HTTP ${outcome.httpStatus}`);
