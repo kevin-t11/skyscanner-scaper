@@ -25,6 +25,7 @@ Chrome opens visibly on purpose: Skyscanner blocks headless Chrome. On a server 
 | `PROXY_SLOTS` | `10` | How many IPs `{slot}` counts through. A blocked IP rests 30 min |
 | `FALLBACK_PROXY_URL` | empty | Used while every `{slot}` IP is busy or resting (e.g. Evomi) |
 | `PROXY_ROTATE_AFTER` | `0` | Searches before a `{slot}` or fallback browser moves to the next free IP (spreads load); `0` = never |
+| `SESSION_MAX_REQUESTS` | `80` | Search API requests before a `{slot}` or fallback browser moves to the next free IP; PerimeterX blocks a browser at ~100. `0` = never |
 | `POOL_SIZE` | `1` | Browsers kept open. More browsers = more searches at once (~300 MB each). Searches rotate across them; one is replaced only when blocked or when its proxy turns slow |
 | `API_KEY` | empty | When set, every request needs an `x-api-key` header |
 | `PORT` | `8000` | HTTP port |

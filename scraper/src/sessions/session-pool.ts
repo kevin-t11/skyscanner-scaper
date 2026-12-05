@@ -129,18 +129,24 @@ export class SessionPool {
     return succeeded;
   }
 
-  /** Records a search that passed; after `proxyRotateAfter` searches a `{slot}` or fallback browser moves to the next free IP. */
+  /**
+   * Records a search that passed. After `proxyRotateAfter` searches or `sessionMaxRequests` requests, a `{slot}`
+   * or fallback browser moves to the next free IP (a new browser costs ~1 MB of proxy data).
+   */
   recordSuccess(session: BrowserSession): void {
     this.lastSuccessAt = Date.now();
     if (!this.sessions.has(session)) return;
     const searches = (this.sessionSearches.get(session) ?? 0) + 1;
     this.sessionSearches.set(session, searches);
-    const { proxyRotateAfter } = this.config;
+    const { proxyRotateAfter, sessionMaxRequests } = this.config;
     const proxy = this.sessionProxies.get(session);
     // Only when the replacement can get a different IP; otherwise the healthy browser would just restart on the same one.
     const canMove = (proxy?.slot || proxy?.fallback) && this.freeSlot() !== undefined;
-    if (proxyRotateAfter && searches >= proxyRotateAfter && canMove) {
+    if (!canMove) return;
+    if (proxyRotateAfter && searches >= proxyRotateAfter) {
       this.retire(session, `rotating to a new IP after ${searches} searches`, { coolSlot: false });
+    } else if (sessionMaxRequests && session.upstreamRequests >= sessionMaxRequests) {
+      this.retire(session, `rotating to a new IP after ${session.upstreamRequests} requests`, { coolSlot: false });
     }
   }
 

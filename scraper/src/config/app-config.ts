@@ -83,6 +83,8 @@ export interface AppConfig {
   fallbackProxyUrl: string | undefined;
   /** Searches a browser serves before it moves to the next `{slot}` IP; 0 = never. Spreads load across the list. */
   proxyRotateAfter: number;
+  /** Search API requests a browser makes before it moves to the next IP; PerimeterX blocks one after ~100. 0 = never. */
+  sessionMaxRequests: number;
   chromePath: string;
   /** Always false: Skyscanner's search API blocks headless Chrome. */
   headless: boolean;
@@ -109,6 +111,11 @@ const positiveInt = (value: string | undefined, fallback: number): number => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
 
+const nonNegativeInt = (value: string | undefined, fallback: number): number => {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
+
 const findChrome = () =>
   CHROME_CANDIDATES.find((path) => existsSync(path)) ?? "google-chrome";
 
@@ -123,6 +130,7 @@ export function loadAppConfig(env: Env = readDotEnv()): AppConfig {
     proxySlots: env.PROXY_URL?.includes("{slot}") ? positiveInt(env.PROXY_SLOTS, 10) : 0,
     fallbackProxyUrl: env.FALLBACK_PROXY_URL || undefined,
     proxyRotateAfter: positiveInt(env.PROXY_ROTATE_AFTER, 0),
+    sessionMaxRequests: nonNegativeInt(env.SESSION_MAX_REQUESTS, 80),
     chromePath: env.CHROME_PATH || findChrome(),
     headless: false,
     skyscannerHost: SKYSCANNER_SITE.host,
