@@ -150,7 +150,7 @@ export class FlightSearchService implements FlightSearch {
         this.pool.recordSuccess(session);
         // A retry that ran out of time with fewer flights than the blocked attempt is worse than what we have.
         // A resumed search that ends with fewer flights (e.g. none, after a "not modified" answer) keeps the earlier ones.
-    return partial && (!result.complete || result.counts.passed === 0) && result.counts.passed < partial.counts.passed ? partial : result;
+        return partial && (!result.complete || result.counts.passed === 0) && result.counts.passed < partial.counts.passed ? partial : result;
       } catch (error) {
         // Blocks, network failures (e.g. a dead sticky proxy) and browser failures (crash, lost CDP
         // connection) are tied to this session: retire it and retry on a fresh one with a new IP.
