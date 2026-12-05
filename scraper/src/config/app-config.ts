@@ -46,13 +46,14 @@ export const SKYSCANNER_SITE = {
 const SEARCH_DEADLINE_MS = 60_000;
 
 /**
- * Every poll re-downloads all flights found so far, and only the `complete` one is returned, so
- * polling before Skyscanner can finish wastes proxy data. One-way searches rarely finish before
- * ~8 s and return searches before ~19 s; after the first poll, poll every POLL_INTERVAL_MS.
+ * A poll re-downloads every flight found so far (1-2 MB for big returns), but only when something
+ * changed since the last poll; otherwise Skyscanner answers `incomplete_not_modified` in ~0.4 KB.
+ * Polling soon after the first results and every second after that catches `complete` within ~1 s
+ * for ~1-2 MB more per search. The interval counts from the previous response.
  */
-const FIRST_POLL_ONE_WAY_MS = 8_000;
-const FIRST_POLL_RETURN_MS = 14_000;
-const POLL_INTERVAL_MS = 2_000;
+const FIRST_POLL_ONE_WAY_MS = 3_000;
+const FIRST_POLL_RETURN_MS = 5_000;
+const POLL_INTERVAL_MS = 1_000;
 
 /** Where each `/url` response is saved as JSON. */
 const OUTPUT_DIR = "output";
