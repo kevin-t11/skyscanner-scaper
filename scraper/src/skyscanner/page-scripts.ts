@@ -153,16 +153,24 @@ export function collectUnifiedSearchInPage(args: UnifiedSearchCollectArgs): stri
   const state = store[args.stateKey];
   delete store[args.stateKey];
   const priced: { raw: ApiItinerary; price: number; durationMinutes: number; score: number }[] = [];
+  // Mirrors `rankItineraries`: a flight it would reject (null option or leg, bad booking URL) is skipped here too.
   for (const raw of state?.results.values() ?? []) {
-    const bookable = (raw.pricingOptions ?? []).flatMap((option) => {
-      const agentId = option.agentIds?.[0] ?? option.items?.[0]?.agentId;
-      const amount = option.price?.amount;
-      return agentId && option.items?.[0]?.url && typeof amount === "number" ? [amount] : [];
-    });
-    const price = raw.price?.raw ?? (bookable.length ? Math.min(...bookable) : Number.POSITIVE_INFINITY);
-    if (!Number.isFinite(price)) continue;
-    const durationMinutes = (raw.legs ?? []).reduce((total, leg) => total + (leg.durationInMinutes ?? 0), 0);
-    priced.push({ raw, price, durationMinutes, score: raw.score ?? 0 });
+    try {
+      const bookable = (raw.pricingOptions ?? []).flatMap((option) => {
+        const agentId = option.agentIds?.[0] ?? option.items?.[0]?.agentId;
+        const url = option.items?.[0]?.url;
+        const amount = option.price?.amount;
+        if (!agentId || !url || typeof amount !== "number") return [];
+        new URL(url, location.origin);
+        return [amount];
+      });
+      const price = raw.price?.raw ?? (bookable.length ? Math.min(...bookable) : Number.POSITIVE_INFINITY);
+      if (!Number.isFinite(price)) continue;
+      const durationMinutes = (raw.legs ?? []).reduce((total, leg) => total + (leg.durationInMinutes ?? 0), 0);
+      priced.push({ raw, price, durationMinutes, score: raw.score ?? 0 });
+    } catch {
+      // Malformed: not counted as passed.
+    }
   }
   type Priced = (typeof priced)[number];
   const compare: Record<SortOrder, (a: Priced, b: Priced) => number> = {
@@ -172,7 +180,8 @@ export function collectUnifiedSearchInPage(args: UnifiedSearchCollectArgs): stri
   };
   priced.sort(compare[args.sort]);
   const payload: UnifiedSearchPayload = {
-    results: priced.slice(0, args.maxItems).map((item) => item.raw),
+    // 5 spare flights in case one the page could not check fails to normalize (page code cannot read module constants).
+    results: priced.slice(0, args.maxItems + 5).map((item) => item.raw),
     agents: state ? [...state.agents.values()] : [],
     received: state?.results.size ?? 0,
     passed: priced.length,
