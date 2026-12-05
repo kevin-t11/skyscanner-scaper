@@ -39,17 +39,22 @@ export const SKYSCANNER_SITE = {
 // { host: "www.skyscanner.co.kr", market: "KR", locale: "ko-KR", currency: "KRW" } // South Korea
 // { host: "www.skyscanner.com.mx", market: "MX", locale: "es-MX", currency: "MXN" } // Mexico
 
-/** Upper bound for one search, including all polls; partial results are returned after it. Big return searches need ~20-30 s to reach `complete`. */
-const SEARCH_DEADLINE_MS = 30_000;
+/**
+ * Upper bound for one request, retries included; partial results are returned after it.
+ * Big return searches need ~20-35 s to reach `complete`, more after a retry.
+ */
+const SEARCH_DEADLINE_MS = 60_000;
 
 /**
- * Every poll re-downloads all flights found so far, and only the `complete` one is returned, so
- * polling before Skyscanner can finish wastes proxy data. One-way searches rarely finish before
- * ~8 s and return searches before ~19 s; after the first poll, poll every POLL_INTERVAL_MS.
+ * A poll re-downloads every flight found so far (1-2 MB for big returns), but only when something
+ * changed since the last poll; otherwise Skyscanner answers `incomplete_not_modified` in ~0.4 KB.
+ * So polls come every 750 ms while nothing changes (catching `complete` fast), and 3 s after a poll
+ * that brought flights, so more of them arrive in one download. Waits count from the previous response.
  */
-const FIRST_POLL_ONE_WAY_MS = 8_000;
-const FIRST_POLL_RETURN_MS = 14_000;
-const POLL_INTERVAL_MS = 2_000;
+const FIRST_POLL_ONE_WAY_MS = 4_000;
+const FIRST_POLL_RETURN_MS = 10_000;
+const POLL_INTERVAL_MS = 750;
+const POLL_AFTER_CHANGE_MS = 3_000;
 
 /** Where each `/url` response is saved as JSON. */
 const OUTPUT_DIR = "output";
@@ -79,6 +84,8 @@ export interface AppConfig {
   fallbackProxyUrl: string | undefined;
   /** Searches a browser serves before it moves to the next `{slot}` IP; 0 = never. Spreads load across the list. */
   proxyRotateAfter: number;
+  /** Search API requests a browser makes before it moves to the next IP; PerimeterX blocks one after ~100. 0 = never. */
+  sessionMaxRequests: number;
   chromePath: string;
   /** Always false: Skyscanner's search API blocks headless Chrome. */
   headless: boolean;
@@ -91,6 +98,8 @@ export interface AppConfig {
   firstPollOneWayMs: number;
   firstPollReturnMs: number;
   pollIntervalMs: number;
+  /** Wait after a poll that brought new flights. */
+  pollAfterChangeMs: number;
   outputDir: string;
   /** `LOGGING=enabled|disabled`; default enabled. */
   loggingEnabled: boolean;
@@ -103,6 +112,11 @@ type Env = Record<string, string | undefined>;
 const positiveInt = (value: string | undefined, fallback: number): number => {
   const parsed = Number.parseInt(value ?? "", 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const nonNegativeInt = (value: string | undefined, fallback: number): number => {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 };
 
 const findChrome = () =>
@@ -119,6 +133,7 @@ export function loadAppConfig(env: Env = readDotEnv()): AppConfig {
     proxySlots: env.PROXY_URL?.includes("{slot}") ? positiveInt(env.PROXY_SLOTS, 10) : 0,
     fallbackProxyUrl: env.FALLBACK_PROXY_URL || undefined,
     proxyRotateAfter: positiveInt(env.PROXY_ROTATE_AFTER, 0),
+    sessionMaxRequests: nonNegativeInt(env.SESSION_MAX_REQUESTS, 80),
     chromePath: env.CHROME_PATH || findChrome(),
     headless: false,
     skyscannerHost: SKYSCANNER_SITE.host,
@@ -129,6 +144,7 @@ export function loadAppConfig(env: Env = readDotEnv()): AppConfig {
     firstPollOneWayMs: positiveInt(env.FIRST_POLL_ONE_WAY_MS, FIRST_POLL_ONE_WAY_MS),
     firstPollReturnMs: positiveInt(env.FIRST_POLL_RETURN_MS, FIRST_POLL_RETURN_MS),
     pollIntervalMs: positiveInt(env.POLL_INTERVAL_MS, POLL_INTERVAL_MS),
+    pollAfterChangeMs: positiveInt(env.POLL_AFTER_CHANGE_MS, POLL_AFTER_CHANGE_MS),
     outputDir: OUTPUT_DIR,
     loggingEnabled: parseLoggingEnabled(env.LOGGING),
     stopWhenStable: ["enabled", "true", "on", "1"].includes((env.STOP_WHEN_STABLE ?? "").trim().toLowerCase()),

@@ -11,7 +11,7 @@ export function createHttpServer(search: RouteContext["search"], poolHealth: Rou
   return Bun.serve({
     port,
     hostname,
-    // A search takes up to the 30 s deadline, twice with a retry; Bun's default idle timeout is 10 s.
+    // A search takes up to the 60 s deadline (retries included); Bun's default idle timeout is 10 s.
     idleTimeout: 90,
     routes: createRoutes({ search, poolHealth, ...routeOptions }),
     fetch: () => Response.json({ error: "not found" }, { status: 404 }),

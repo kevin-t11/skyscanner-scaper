@@ -25,14 +25,16 @@ Chrome opens visibly on purpose: Skyscanner blocks headless Chrome. On a server 
 | `PROXY_SLOTS` | `10` | How many IPs `{slot}` counts through. A blocked IP rests 30 min |
 | `FALLBACK_PROXY_URL` | empty | Used while every `{slot}` IP is busy or resting (e.g. Evomi) |
 | `PROXY_ROTATE_AFTER` | `0` | Searches before a `{slot}` or fallback browser moves to the next free IP (spreads load); `0` = never |
+| `SESSION_MAX_REQUESTS` | `80` | Search API requests before a `{slot}` or fallback browser moves to the next free IP; PerimeterX blocks a browser at ~100. `0` = never |
 | `POOL_SIZE` | `1` | Browsers kept open. More browsers = more searches at once (~300 MB each). Searches rotate across them; one is replaced only when blocked or when its proxy turns slow |
 | `API_KEY` | empty | When set, every request needs an `x-api-key` header |
 | `PORT` | `8000` | HTTP port |
 | `STOP_WHEN_STABLE` | `disabled` | `enabled` returns as soon as no new flights arrive (faster, can miss ~5% on return searches); `disabled` waits for Skyscanner's "complete" |
-| `SEARCH_DEADLINE_MS` | `30000` | Cap for one search; partial results are returned after it |
-| `FIRST_POLL_ONE_WAY_MS` | `8000` | Wait before the first poll of a one-way search. Each poll re-downloads every flight so far, so early polls waste proxy data |
-| `FIRST_POLL_RETURN_MS` | `14000` | Same for return searches, which take longer to finish |
-| `POLL_INTERVAL_MS` | `2000` | Wait between later polls |
+| `SEARCH_DEADLINE_MS` | `60000` | Cap for one request, retries included; partial results are returned after it |
+| `FIRST_POLL_ONE_WAY_MS` | `4000` | Wait before the first poll of a one-way search. A poll re-downloads every flight so far when anything changed, so earlier polls cost proxy data |
+| `FIRST_POLL_RETURN_MS` | `10000` | Same for return searches, which take longer to finish |
+| `POLL_INTERVAL_MS` | `750` | Wait after a poll that changed nothing; those cost ~0.4 KB |
+| `POLL_AFTER_CHANGE_MS` | `3000` | Wait after a poll that brought flights, so more of them arrive in one download |
 | `LOGGING` | `enabled` | One short log line per step |
 
 ## Endpoints

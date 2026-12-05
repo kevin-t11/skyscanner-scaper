@@ -8,6 +8,7 @@ import {
   toPageExpression,
   type UnifiedSearchStep,
 } from "./page-scripts";
+import type { SortOrder } from "../types/itinerary";
 import type { UnifiedSearchRequestBody } from "./unified-search-api";
 
 /** Anything that can run an expression in a Skyscanner page (`ChromeBrowser` in production). */
@@ -21,12 +22,21 @@ export interface UnifiedSearchOptions {
   body: UnifiedSearchRequestBody;
   deadlineMs: number;
   pollIntervalMs: number;
+  /** Wait after a poll that brought new flights; defaults to `pollIntervalMs`. */
+  pollAfterChangeMs?: number;
   /** Wait before the first poll; defaults to `pollIntervalMs`. */
   firstPollDelayMs?: number;
   /** Cap for one create/poll request; a request that hangs past it is a dead connection (e.g. proxy). */
   requestTimeoutMs: number;
   /** Stop once this many polls in a row add no itineraries (0 = wait for `complete`). */
   stablePolls: number;
+  /** Only the best `maxItems` itineraries by `sort` leave the page. */
+  keep: { sort: SortOrder; maxItems: number };
+  /**
+   * Continue a search another session created (e.g. one blocked mid-search): poll it right away instead
+   * of creating a new one. Skyscanner does not tie a search to its browser, and polls return every flight so far.
+   */
+  resumeSessionId?: string;
 }
 
 export interface UnifiedSearchProgress {
@@ -49,13 +59,22 @@ export interface UnifiedSearchOutcome {
   /** True when polling stopped because the result count stopped growing. */
   stable: boolean;
   upstreamRequests: number;
-  /** Mean time of one search API request, i.e. how fast this session's proxy is. */
+  /** Mean time of one search API request. */
   avgRequestMs: number;
+  /** Mean time of the polls that found nothing new (~0.4 KB each): how fast this session's proxy is, 0 if none. */
+  unchangedPollMs: number;
+  /** Compressed bytes the search API sent, headers included. */
+  transferBytes: number;
   elapsedMs: number;
   firstResultsMs: number | null;
   resultCount: number;
   /** JSON of `UnifiedSearchPayload`. */
   payloadJson: string;
+  /**
+   * Search id another session can resume with. The first one: a poll with the latest id may answer
+   * "not modified" and send no flights.
+   */
+  resumeSessionId?: string;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -68,10 +87,13 @@ export async function runUnifiedSearch(
   const startedAt = performance.now();
   const elapsedMs = () => Math.round(performance.now() - startedAt);
   const stateKey = `__search_${crypto.randomUUID().replaceAll("-", "")}`;
-  const collect = () => page.evaluate<string>(toPageExpression(collectUnifiedSearchInPage, { stateKey }));
+  const collect = () => page.evaluate<string>(toPageExpression(collectUnifiedSearchInPage, { stateKey, ...options.keep }));
 
   let upstreamRequests = 0;
   let requestMs = 0;
+  let unchangedRequestMs = 0;
+  let unchangedRequests = 0;
+  let resumeSessionId = options.resumeSessionId;
   let httpStatus = 0;
   let failure: UnifiedSearchOutcome["failure"];
   let timedOut = false;
@@ -80,6 +102,8 @@ export async function runUnifiedSearch(
   let resultCount = 0;
   let firstResultsMs: number | null = null;
   let unchangedPolls = 0;
+  let transferBytes = 0;
+  let lastChanged = true;
 
   const step = async (url: string, method: "POST" | "GET", body?: string) => {
     upstreamRequests++;
@@ -94,7 +118,14 @@ export async function runUnifiedSearch(
         timeoutMs: Math.max(1, Math.min(options.requestTimeoutMs, options.deadlineMs - elapsedMs())),
       }),
     );
-    requestMs += performance.now() - requestStartedAt;
+    const tookMs = performance.now() - requestStartedAt;
+    requestMs += tookMs;
+    transferBytes += result.bytes ?? 0;
+    lastChanged = result.changed !== false;
+    if (result.changed === false) {
+      unchangedRequestMs += tookMs;
+      unchangedRequests++;
+    }
     httpStatus = result.httpStatus;
     // A request cut by its own cap before the deadline is a dead connection, not a slow search.
     if (result.failure === "timeout") {
@@ -103,6 +134,7 @@ export async function runUnifiedSearch(
     } else failure = result.failure;
     status = result.status ?? status;
     sessionId = result.sessionId ?? sessionId;
+    resumeSessionId ??= sessionId;
     const newResults = result.resultCount - resultCount;
     resultCount = result.resultCount;
     // The first poll often adds nothing while agents are still being queried; count from the second.
@@ -114,10 +146,14 @@ export async function runUnifiedSearch(
   };
 
   try {
-    await step(options.endpoint, "POST", JSON.stringify(options.body));
+    if (options.resumeSessionId) await step(options.endpoint + encodeURIComponent(options.resumeSessionId), "GET");
+    else await step(options.endpoint, "POST", JSON.stringify(options.body));
+    const firstPollDelayMs = options.resumeSessionId ? options.pollIntervalMs : (options.firstPollDelayMs ?? options.pollIntervalMs);
     const stable = () => options.stablePolls > 0 && resultCount > 0 && unchangedPolls >= options.stablePolls;
     while (httpStatus === 200 && !failure && !timedOut && status !== "complete" && sessionId && !stable()) {
-      let waitMs = upstreamRequests === 1 ? (options.firstPollDelayMs ?? options.pollIntervalMs) : options.pollIntervalMs;
+      let waitMs = upstreamRequests === 1
+        ? firstPollDelayMs
+        : lastChanged ? (options.pollAfterChangeMs ?? options.pollIntervalMs) : options.pollIntervalMs;
       // A first-poll delay longer than the deadline allows is shortened so one poll still runs, unless
       // the deadline leaves no room for a poll (e.g. warm-up's create-only check).
       const firstPollRoomMs = options.deadlineMs - elapsedMs() - options.pollIntervalMs;
@@ -142,9 +178,12 @@ export async function runUnifiedSearch(
     stable: status !== "complete" && options.stablePolls > 0 && resultCount > 0 && unchangedPolls >= options.stablePolls,
     upstreamRequests,
     avgRequestMs: upstreamRequests ? Math.round(requestMs / upstreamRequests) : 0,
+    unchangedPollMs: unchangedRequests ? Math.round(unchangedRequestMs / unchangedRequests) : 0,
+    transferBytes,
     elapsedMs: elapsedMs(),
     firstResultsMs,
     resultCount,
     payloadJson: await collect(),
+    resumeSessionId,
   };
 }

@@ -15,8 +15,11 @@ import { BrowserSession } from "./browser-session";
 
 const LAUNCH_RETRY_BACKOFF_MS = [1_000, 5_000, 15_000, 60_000];
 const DEFAULT_ACQUIRE_TIMEOUT_MS = 30_000;
-/** A session whose requests average this slow, and 2x slower than the pool, is replaced. */
-const SLOW_REQUEST_MS = 3_000;
+/**
+ * A session whose unchanged polls (~0.4 KB, ~0.3 s) average this slow, and 2x slower than the pool,
+ * is replaced. Polls that carry flights are not compared: their time grows with the search's size.
+ */
+const SLOW_REQUEST_MS = 1_500;
 /** A `{slot}` IP whose browser was blocked or retired rests this long before it is used again. */
 const SLOT_COOLDOWN_MS = 30 * 60_000;
 const log = createLogger("pool");
@@ -126,18 +129,24 @@ export class SessionPool {
     return succeeded;
   }
 
-  /** Records a search that passed; after `proxyRotateAfter` searches a `{slot}` or fallback browser moves to the next free IP. */
+  /**
+   * Records a search that passed. After `proxyRotateAfter` searches or `sessionMaxRequests` requests, a `{slot}`
+   * or fallback browser moves to the next free IP (a new browser costs ~1 MB of proxy data).
+   */
   recordSuccess(session: BrowserSession): void {
     this.lastSuccessAt = Date.now();
     if (!this.sessions.has(session)) return;
     const searches = (this.sessionSearches.get(session) ?? 0) + 1;
     this.sessionSearches.set(session, searches);
-    const { proxyRotateAfter } = this.config;
+    const { proxyRotateAfter, sessionMaxRequests } = this.config;
     const proxy = this.sessionProxies.get(session);
     // Only when the replacement can get a different IP; otherwise the healthy browser would just restart on the same one.
     const canMove = (proxy?.slot || proxy?.fallback) && this.freeSlot() !== undefined;
-    if (proxyRotateAfter && searches >= proxyRotateAfter && canMove) {
+    if (!canMove) return;
+    if (proxyRotateAfter && searches >= proxyRotateAfter) {
       this.retire(session, `rotating to a new IP after ${searches} searches`, { coolSlot: false });
+    } else if (sessionMaxRequests && session.upstreamRequests >= sessionMaxRequests) {
+      this.retire(session, `rotating to a new IP after ${session.upstreamRequests} requests`, { coolSlot: false });
     }
   }
 
