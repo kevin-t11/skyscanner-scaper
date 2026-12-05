@@ -73,6 +73,8 @@ export interface UnifiedSearchStep {
   resultCount: number;
   /** False when Skyscanner answered `*_not_modified`: nothing changed since the last poll, ~0.4 KB sent. */
   changed?: boolean;
+  /** Compressed bytes received, headers included. */
+  bytes?: number;
 }
 
 export interface UnifiedSearchPayload {
@@ -104,6 +106,7 @@ export async function requestUnifiedSearchStepInPage(args: UnifiedSearchStepArgs
 
   // Reading the body is part of the transfer: a drop there is a network failure, not bad JSON.
   let text: string;
+  let bytes: number | undefined;
   try {
     const response = await fetch(args.url, {
       method: args.method,
@@ -115,6 +118,8 @@ export async function requestUnifiedSearchStepInPage(args: UnifiedSearchStepArgs
     if (response.status !== 200) return { httpStatus: response.status, resultCount: state.results.size };
     state.gateway = response.headers.get("x-gateway-servedby") ?? state.gateway;
     text = await response.text();
+    bytes = (performance.getEntriesByName(response.url, "resource").at(-1) as PerformanceResourceTiming | undefined)?.transferSize;
+    performance.clearResourceTimings();
   } catch (error) {
     const timedOut = error instanceof DOMException && error.name === "TimeoutError";
     return { httpStatus: timedOut ? 200 : 0, failure: timedOut ? "timeout" : "network", resultCount: state.results.size };
@@ -134,6 +139,7 @@ export async function requestUnifiedSearchStepInPage(args: UnifiedSearchStepArgs
     sessionId: data.context?.sessionId,
     resultCount: state.results.size,
     changed: !data.itineraries?.context?.status?.endsWith("_not_modified"),
+    bytes,
   };
 }
 

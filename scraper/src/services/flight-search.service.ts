@@ -49,6 +49,8 @@ export interface SearchTimings {
   firstResultsMs: number | null;
   totalMs: number;
   upstreamRequests: number;
+  /** Compressed KB the search API sent for the final attempt. */
+  transferKb: number;
   /** Sessions the search ran on: more than 1 when it was retried after a block or a dead proxy. */
   attempts: number;
 }
@@ -254,6 +256,7 @@ export class FlightSearchService implements FlightSearch {
         firstResultsMs: outcome.firstResultsMs,
         totalMs: Math.round(performance.now() - startedAt),
         upstreamRequests: outcome.upstreamRequests,
+        transferKb: Math.round(outcome.transferBytes / 1024),
         attempts: attempt.number,
       },
     };
@@ -355,7 +358,7 @@ export class FlightSearchService implements FlightSearch {
     attempt: Attempt,
     log: Logger,
   ): Promise<UnifiedSearchOutcome> {
-    const { firstPollOneWayMs, firstPollReturnMs, pollIntervalMs } = this.config;
+    const { firstPollOneWayMs, firstPollReturnMs, pollIntervalMs, pollAfterChangeMs } = this.config;
     const { currency, market, query } = request;
     const run = (resumeSessionId: string | undefined) =>
       runUnifiedSearch(
@@ -366,6 +369,7 @@ export class FlightSearchService implements FlightSearch {
           body: buildUnifiedSearchBody(query, route),
           deadlineMs: Math.max(1, Math.round(attempt.deadlineAt - performance.now())),
           pollIntervalMs,
+          pollAfterChangeMs,
           firstPollDelayMs: query.dates.length > 1 ? firstPollReturnMs : firstPollOneWayMs,
           requestTimeoutMs: SEARCH_REQUEST_TIMEOUT_MS,
           stablePolls: this.config.stopWhenStable ? STABLE_POLLS : 0,

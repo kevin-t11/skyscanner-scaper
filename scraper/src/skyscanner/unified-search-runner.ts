@@ -22,6 +22,8 @@ export interface UnifiedSearchOptions {
   body: UnifiedSearchRequestBody;
   deadlineMs: number;
   pollIntervalMs: number;
+  /** Wait after a poll that brought new flights; defaults to `pollIntervalMs`. */
+  pollAfterChangeMs?: number;
   /** Wait before the first poll; defaults to `pollIntervalMs`. */
   firstPollDelayMs?: number;
   /** Cap for one create/poll request; a request that hangs past it is a dead connection (e.g. proxy). */
@@ -61,6 +63,8 @@ export interface UnifiedSearchOutcome {
   avgRequestMs: number;
   /** Mean time of the polls that found nothing new (~0.4 KB each): how fast this session's proxy is, 0 if none. */
   unchangedPollMs: number;
+  /** Compressed bytes the search API sent, headers included. */
+  transferBytes: number;
   elapsedMs: number;
   firstResultsMs: number | null;
   resultCount: number;
@@ -98,6 +102,8 @@ export async function runUnifiedSearch(
   let resultCount = 0;
   let firstResultsMs: number | null = null;
   let unchangedPolls = 0;
+  let transferBytes = 0;
+  let lastChanged = true;
 
   const step = async (url: string, method: "POST" | "GET", body?: string) => {
     upstreamRequests++;
@@ -114,6 +120,8 @@ export async function runUnifiedSearch(
     );
     const tookMs = performance.now() - requestStartedAt;
     requestMs += tookMs;
+    transferBytes += result.bytes ?? 0;
+    lastChanged = result.changed !== false;
     if (result.changed === false) {
       unchangedRequestMs += tookMs;
       unchangedRequests++;
@@ -143,7 +151,9 @@ export async function runUnifiedSearch(
     const firstPollDelayMs = options.resumeSessionId ? options.pollIntervalMs : (options.firstPollDelayMs ?? options.pollIntervalMs);
     const stable = () => options.stablePolls > 0 && resultCount > 0 && unchangedPolls >= options.stablePolls;
     while (httpStatus === 200 && !failure && !timedOut && status !== "complete" && sessionId && !stable()) {
-      let waitMs = upstreamRequests === 1 ? firstPollDelayMs : options.pollIntervalMs;
+      let waitMs = upstreamRequests === 1
+        ? firstPollDelayMs
+        : lastChanged ? (options.pollAfterChangeMs ?? options.pollIntervalMs) : options.pollIntervalMs;
       // A first-poll delay longer than the deadline allows is shortened so one poll still runs, unless
       // the deadline leaves no room for a poll (e.g. warm-up's create-only check).
       const firstPollRoomMs = options.deadlineMs - elapsedMs() - options.pollIntervalMs;
@@ -169,6 +179,7 @@ export async function runUnifiedSearch(
     upstreamRequests,
     avgRequestMs: upstreamRequests ? Math.round(requestMs / upstreamRequests) : 0,
     unchangedPollMs: unchangedRequests ? Math.round(unchangedRequestMs / unchangedRequests) : 0,
+    transferBytes,
     elapsedMs: elapsedMs(),
     firstResultsMs,
     resultCount,

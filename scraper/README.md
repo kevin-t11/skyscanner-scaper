@@ -31,9 +31,10 @@ Chrome opens visibly on purpose: Skyscanner blocks headless Chrome. On a server 
 | `PORT` | `8000` | HTTP port |
 | `STOP_WHEN_STABLE` | `disabled` | `enabled` returns as soon as no new flights arrive (faster, can miss ~5% on return searches); `disabled` waits for Skyscanner's "complete" |
 | `SEARCH_DEADLINE_MS` | `60000` | Cap for one request, retries included; partial results are returned after it |
-| `FIRST_POLL_ONE_WAY_MS` | `3000` | Wait before the first poll of a one-way search. A poll re-downloads every flight so far when anything changed, so earlier polls cost proxy data |
-| `FIRST_POLL_RETURN_MS` | `5000` | Same for return searches, which take longer to finish |
-| `POLL_INTERVAL_MS` | `1000` | Wait between later polls; unchanged polls cost ~0.4 KB |
+| `FIRST_POLL_ONE_WAY_MS` | `4000` | Wait before the first poll of a one-way search. A poll re-downloads every flight so far when anything changed, so earlier polls cost proxy data |
+| `FIRST_POLL_RETURN_MS` | `10000` | Same for return searches, which take longer to finish |
+| `POLL_INTERVAL_MS` | `750` | Wait after a poll that changed nothing; those cost ~0.4 KB |
+| `POLL_AFTER_CHANGE_MS` | `3000` | Wait after a poll that brought flights, so more of them arrive in one download |
 | `LOGGING` | `enabled` | One short log line per step |
 
 ## Endpoints

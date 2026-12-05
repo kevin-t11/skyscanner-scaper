@@ -48,12 +48,13 @@ const SEARCH_DEADLINE_MS = 60_000;
 /**
  * A poll re-downloads every flight found so far (1-2 MB for big returns), but only when something
  * changed since the last poll; otherwise Skyscanner answers `incomplete_not_modified` in ~0.4 KB.
- * Polling soon after the first results and every second after that catches `complete` within ~1 s
- * for ~1-2 MB more per search. The interval counts from the previous response.
+ * So polls come every 750 ms while nothing changes (catching `complete` fast), and 3 s after a poll
+ * that brought flights, so more of them arrive in one download. Waits count from the previous response.
  */
-const FIRST_POLL_ONE_WAY_MS = 3_000;
-const FIRST_POLL_RETURN_MS = 5_000;
-const POLL_INTERVAL_MS = 1_000;
+const FIRST_POLL_ONE_WAY_MS = 4_000;
+const FIRST_POLL_RETURN_MS = 10_000;
+const POLL_INTERVAL_MS = 750;
+const POLL_AFTER_CHANGE_MS = 3_000;
 
 /** Where each `/url` response is saved as JSON. */
 const OUTPUT_DIR = "output";
@@ -97,6 +98,8 @@ export interface AppConfig {
   firstPollOneWayMs: number;
   firstPollReturnMs: number;
   pollIntervalMs: number;
+  /** Wait after a poll that brought new flights. */
+  pollAfterChangeMs: number;
   outputDir: string;
   /** `LOGGING=enabled|disabled`; default enabled. */
   loggingEnabled: boolean;
@@ -141,6 +144,7 @@ export function loadAppConfig(env: Env = readDotEnv()): AppConfig {
     firstPollOneWayMs: positiveInt(env.FIRST_POLL_ONE_WAY_MS, FIRST_POLL_ONE_WAY_MS),
     firstPollReturnMs: positiveInt(env.FIRST_POLL_RETURN_MS, FIRST_POLL_RETURN_MS),
     pollIntervalMs: positiveInt(env.POLL_INTERVAL_MS, POLL_INTERVAL_MS),
+    pollAfterChangeMs: positiveInt(env.POLL_AFTER_CHANGE_MS, POLL_AFTER_CHANGE_MS),
     outputDir: OUTPUT_DIR,
     loggingEnabled: parseLoggingEnabled(env.LOGGING),
     stopWhenStable: ["enabled", "true", "on", "1"].includes((env.STOP_WHEN_STABLE ?? "").trim().toLowerCase()),
