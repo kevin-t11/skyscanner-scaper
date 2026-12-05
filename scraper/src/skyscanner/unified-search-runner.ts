@@ -8,6 +8,7 @@ import {
   toPageExpression,
   type UnifiedSearchStep,
 } from "./page-scripts";
+import type { SortOrder } from "../types/itinerary";
 import type { UnifiedSearchRequestBody } from "./unified-search-api";
 
 /** Anything that can run an expression in a Skyscanner page (`ChromeBrowser` in production). */
@@ -27,6 +28,13 @@ export interface UnifiedSearchOptions {
   requestTimeoutMs: number;
   /** Stop once this many polls in a row add no itineraries (0 = wait for `complete`). */
   stablePolls: number;
+  /** Only the best `maxItems` itineraries by `sort` leave the page. */
+  keep: { sort: SortOrder; maxItems: number };
+  /**
+   * Continue a search another session created (e.g. one blocked mid-search): poll it right away instead
+   * of creating a new one. Skyscanner does not tie a search to its browser, and polls return every flight so far.
+   */
+  resumeSessionId?: string;
 }
 
 export interface UnifiedSearchProgress {
@@ -56,6 +64,8 @@ export interface UnifiedSearchOutcome {
   resultCount: number;
   /** JSON of `UnifiedSearchPayload`. */
   payloadJson: string;
+  /** Latest search id; another session can resume the search with it. */
+  sessionId?: string;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -68,7 +78,7 @@ export async function runUnifiedSearch(
   const startedAt = performance.now();
   const elapsedMs = () => Math.round(performance.now() - startedAt);
   const stateKey = `__search_${crypto.randomUUID().replaceAll("-", "")}`;
-  const collect = () => page.evaluate<string>(toPageExpression(collectUnifiedSearchInPage, { stateKey }));
+  const collect = () => page.evaluate<string>(toPageExpression(collectUnifiedSearchInPage, { stateKey, ...options.keep }));
 
   let upstreamRequests = 0;
   let requestMs = 0;
@@ -114,10 +124,12 @@ export async function runUnifiedSearch(
   };
 
   try {
-    await step(options.endpoint, "POST", JSON.stringify(options.body));
+    if (options.resumeSessionId) await step(options.endpoint + encodeURIComponent(options.resumeSessionId), "GET");
+    else await step(options.endpoint, "POST", JSON.stringify(options.body));
+    const firstPollDelayMs = options.resumeSessionId ? options.pollIntervalMs : (options.firstPollDelayMs ?? options.pollIntervalMs);
     const stable = () => options.stablePolls > 0 && resultCount > 0 && unchangedPolls >= options.stablePolls;
     while (httpStatus === 200 && !failure && !timedOut && status !== "complete" && sessionId && !stable()) {
-      let waitMs = upstreamRequests === 1 ? (options.firstPollDelayMs ?? options.pollIntervalMs) : options.pollIntervalMs;
+      let waitMs = upstreamRequests === 1 ? firstPollDelayMs : options.pollIntervalMs;
       // A first-poll delay longer than the deadline allows is shortened so one poll still runs, unless
       // the deadline leaves no room for a poll (e.g. warm-up's create-only check).
       const firstPollRoomMs = options.deadlineMs - elapsedMs() - options.pollIntervalMs;
@@ -146,5 +158,6 @@ export async function runUnifiedSearch(
     firstResultsMs,
     resultCount,
     payloadJson: await collect(),
+    sessionId,
   };
 }

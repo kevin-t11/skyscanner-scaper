@@ -49,6 +49,8 @@ export interface SearchTimings {
   firstResultsMs: number | null;
   totalMs: number;
   upstreamRequests: number;
+  /** Sessions the search ran on: more than 1 when it was retried after a block or a dead proxy. */
+  attempts: number;
 }
 
 export interface FlightSearchResult {
@@ -79,18 +81,38 @@ const STABLE_POLLS = 1;
 const ROUTE_LOOKUP_TIMEOUT_MS = 10_000;
 const PLACES_TIMEOUT_MS = 5_000;
 const ROUTE_CACHE_LIMIT = 10_000;
-/** A blocked search moves to another session up to twice, while it can still finish within the budget. */
+/** A blocked search moves to another session up to twice, while this much of the deadline is left. */
 const MAX_ATTEMPTS = 3;
-const RETRY_BUDGET_MS = 70_000;
+const MIN_RETRY_MS = 5_000;
 /** New sessions run this search once (search page + create) before taking real ones. */
 const WARM_UP_ROUTE = { from: "bom", to: "del" } as const;
 const WARM_UP_DAYS_AHEAD = 21;
 
 /** A 403 after some results: retried elsewhere, with the flights found so far kept in case no retry finishes. */
 class BlockedMidSearchError extends SessionBlockedError {
-  constructor(readonly partial: FlightSearchResult) {
+  constructor(
+    readonly partial: FlightSearchResult,
+    readonly sessionId: string | undefined,
+  ) {
     super("search API returned 403 mid-search");
   }
+}
+
+/** A dead proxy connection after the search was created: another session resumes the same search. */
+class NetworkMidSearchError extends SessionNetworkError {
+  constructor(
+    message: string,
+    readonly sessionId: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Where a retry picks up: the search id to resume, and how many sessions the search has used. */
+interface Attempt {
+  number: number;
+  deadlineAt: number;
+  resumeSessionId?: string;
 }
 
 export class FlightSearchService implements FlightSearch {
@@ -107,18 +129,22 @@ export class FlightSearchService implements FlightSearch {
     let challengeTried = false;
     let lastError: Error | undefined;
     let partial: FlightSearchResult | undefined;
+    // The deadline covers the whole request, retries included.
+    const deadlineAt = startedAt + this.config.searchDeadlineMs;
+    let resumeSessionId: string | undefined;
     for (let attempt = 1; ; attempt++) {
-      const retryWaitMs = RETRY_BUDGET_MS - this.config.searchDeadlineMs - (performance.now() - startedAt);
       let session: BrowserSession;
       try {
-        session = await this.pool.acquire(lastError ? Math.max(1, retryWaitMs) : undefined);
+        session = await this.pool.acquire(lastError ? Math.max(1, deadlineAt - MIN_RETRY_MS - performance.now()) : undefined);
       } catch (error) {
         if (partial) return partial;
         throw lastError ?? error;
       }
       log.info(`session ${session.id} acquired${attempt > 1 ? ` (retry ${attempt - 1})` : ""}`);
       try {
-        const result = await session.run(() => this.searchOnSession(session, request, startedAt, log));
+        const result = await session.run(() =>
+          this.searchOnSession(session, request, startedAt, { number: attempt, deadlineAt, resumeSessionId }, log),
+        );
         this.pool.recordSuccess(session);
         // A retry that ran out of time with fewer flights than the blocked attempt is worse than what we have.
         return partial && !result.complete && result.counts.passed < partial.counts.passed ? partial : result;
@@ -149,8 +175,10 @@ export class FlightSearchService implements FlightSearch {
         if (error instanceof BlockedMidSearchError && error.partial.counts.passed >= (partial?.counts.passed ?? 0)) {
           partial = error.partial;
         }
-        const elapsedMs = performance.now() - startedAt;
-        if (attempt >= MAX_ATTEMPTS || elapsedMs + this.config.searchDeadlineMs > RETRY_BUDGET_MS) {
+        if (error instanceof BlockedMidSearchError || error instanceof NetworkMidSearchError) {
+          resumeSessionId = error.sessionId ?? resumeSessionId;
+        }
+        if (attempt >= MAX_ATTEMPTS || deadlineAt - performance.now() < MIN_RETRY_MS) {
           if (partial) return partial;
           throw error;
         }
@@ -172,6 +200,7 @@ export class FlightSearchService implements FlightSearch {
       pollIntervalMs: REQUEST_TIMEOUT_MS,
       requestTimeoutMs: REQUEST_TIMEOUT_MS,
       stablePolls: 0,
+      keep: { sort: "best", maxItems: 0 },
     });
     session.upstreamRequests += outcome.upstreamRequests;
     if (outcome.httpStatus === 403) throw new SessionBlockedError("search API returned 403");
@@ -195,13 +224,14 @@ export class FlightSearchService implements FlightSearch {
     session: BrowserSession,
     request: FlightSearchRequest,
     startedAt: number,
+    attempt: Attempt,
     log: Logger,
   ): Promise<FlightSearchResult> {
     const lookupStartedAt = performance.now();
     const { route, places } = await this.resolveRoute(session, request, log);
     const routeLookupMs = Math.round(performance.now() - lookupStartedAt);
 
-    const outcome = await this.runUnifiedSearch(session, request.query, route, request, log);
+    const outcome = await this.runUnifiedSearch(session, route, request, attempt, log);
     this.pool.recordLatency(session, outcome.avgRequestMs);
     const { counts, itineraries } = rankItineraries(outcome.payloadJson, request.sort, request.maxItems, `https://${request.market.host}`);
     const stoppedBy = outcome.complete ? "complete" : outcome.timedOut ? "deadline reached" : outcome.stable ? "stable" : "partial";
@@ -223,9 +253,10 @@ export class FlightSearchService implements FlightSearch {
         firstResultsMs: outcome.firstResultsMs,
         totalMs: Math.round(performance.now() - startedAt),
         upstreamRequests: outcome.upstreamRequests,
+        attempts: attempt.number,
       },
     };
-    if (outcome.httpStatus === 403) throw new BlockedMidSearchError(result);
+    if (outcome.httpStatus === 403) throw new BlockedMidSearchError(result, outcome.sessionId);
     return result;
   }
 
@@ -318,31 +349,41 @@ export class FlightSearchService implements FlightSearch {
 
   private async runUnifiedSearch(
     session: BrowserSession,
-    query: FlightSearchQuery,
     route: RouteEntities,
     request: FlightSearchRequest,
+    attempt: Attempt,
     log: Logger,
   ): Promise<UnifiedSearchOutcome> {
-    const { searchDeadlineMs, firstPollOneWayMs, firstPollReturnMs, pollIntervalMs } = this.config;
-    const { currency, market } = request;
-    const outcome = await runUnifiedSearch(
-      session.browser,
-      {
-        endpoint: UNIFIED_SEARCH_ENDPOINT,
-        headers: buildUnifiedSearchHeaders({ market: market.code, locale: market.locale, currency }),
-        body: buildUnifiedSearchBody(query, route),
-        deadlineMs: searchDeadlineMs,
-        pollIntervalMs,
-        firstPollDelayMs: query.dates.length > 1 ? firstPollReturnMs : firstPollOneWayMs,
-        requestTimeoutMs: SEARCH_REQUEST_TIMEOUT_MS,
-        stablePolls: this.config.stopWhenStable ? STABLE_POLLS : 0,
-      },
-      ({ step, status, resultCount, newResults }) => {
-        const label = step === 1 ? "search created" : `poll ${step}`;
-        const delta = step === 1 ? "" : ` (+${newResults})`;
-        log.info(`${label} · found ${resultCount} flights${delta} · ${status ?? "unknown"}`);
-      },
-    );
+    const { firstPollOneWayMs, firstPollReturnMs, pollIntervalMs } = this.config;
+    const { currency, market, query } = request;
+    const run = (resumeSessionId: string | undefined) =>
+      runUnifiedSearch(
+        session.browser,
+        {
+          endpoint: UNIFIED_SEARCH_ENDPOINT,
+          headers: buildUnifiedSearchHeaders({ market: market.code, locale: market.locale, currency }),
+          body: buildUnifiedSearchBody(query, route),
+          deadlineMs: Math.max(1, Math.round(attempt.deadlineAt - performance.now())),
+          pollIntervalMs,
+          firstPollDelayMs: query.dates.length > 1 ? firstPollReturnMs : firstPollOneWayMs,
+          requestTimeoutMs: SEARCH_REQUEST_TIMEOUT_MS,
+          stablePolls: this.config.stopWhenStable ? STABLE_POLLS : 0,
+          keep: { sort: request.sort, maxItems: request.maxItems },
+          resumeSessionId,
+        },
+        ({ step, status, resultCount, newResults }) => {
+          const label = step > 1 ? `poll ${step}` : resumeSessionId ? "search resumed" : "search created";
+          const delta = step === 1 ? "" : ` (+${newResults})`;
+          log.info(`${label} · found ${resultCount} flights${delta} · ${status ?? "unknown"}`);
+        },
+      );
+    let outcome = await run(attempt.resumeSessionId);
+    // A search id Skyscanner no longer knows: start the search again on this session.
+    if (attempt.resumeSessionId && outcome.upstreamRequests === 1 && outcome.httpStatus !== 200 && outcome.httpStatus !== 403) {
+      log.warn(`resume failed with HTTP ${outcome.httpStatus}; searching again`);
+      session.upstreamRequests += outcome.upstreamRequests;
+      outcome = await run(undefined);
+    }
     if (outcome.httpStatus !== 200 || outcome.failure) {
       log.warn(`search API stopped: HTTP ${outcome.httpStatus}${outcome.failure ? ` (${outcome.failure})` : ""}`);
     }
@@ -356,11 +397,12 @@ export class FlightSearchService implements FlightSearch {
       if (outcome.resultCount === 0) throw new UpstreamError("search API returned invalid JSON");
     } else if (outcome.failure === "network") {
       // A dead proxy connection mid-search leaves a partial list; a fresh session usually completes it.
-      throw new SessionNetworkError(`search API unreachable: network error${outcome.resultCount ? " mid-search" : ""}`);
+      if (outcome.sessionId) throw new NetworkMidSearchError("search API unreachable: network error mid-search", outcome.sessionId);
+      throw new SessionNetworkError("search API unreachable: network error");
     } else if (outcome.httpStatus !== 200) {
       throw new UpstreamError(`search API returned HTTP ${outcome.httpStatus}`);
     } else if (outcome.timedOut && outcome.resultCount === 0) {
-      throw new UpstreamError(`search returned no results within ${searchDeadlineMs} ms`);
+      throw new UpstreamError(`search returned no results within ${this.config.searchDeadlineMs} ms`);
     }
     return outcome;
   }

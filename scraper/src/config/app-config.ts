@@ -39,8 +39,11 @@ export const SKYSCANNER_SITE = {
 // { host: "www.skyscanner.co.kr", market: "KR", locale: "ko-KR", currency: "KRW" } // South Korea
 // { host: "www.skyscanner.com.mx", market: "MX", locale: "es-MX", currency: "MXN" } // Mexico
 
-/** Upper bound for one search, including all polls; partial results are returned after it. Big return searches need ~20-30 s to reach `complete`. */
-const SEARCH_DEADLINE_MS = 30_000;
+/**
+ * Upper bound for one request, retries included; partial results are returned after it.
+ * Big return searches need ~20-35 s to reach `complete`, more after a retry.
+ */
+const SEARCH_DEADLINE_MS = 60_000;
 
 /**
  * Every poll re-downloads all flights found so far, and only the `complete` one is returned, so

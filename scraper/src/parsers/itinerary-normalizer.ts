@@ -96,7 +96,8 @@ export function rankItineraries(
   maxItems: number,
   siteOrigin: string,
 ): RankedItineraries {
-  const { results, agents }: UnifiedSearchPayload = typeof payload === "string" ? JSON.parse(payload) : payload;
+  const parsed: UnifiedSearchPayload = typeof payload === "string" ? JSON.parse(payload) : payload;
+  const { results, agents } = parsed;
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
   const itineraries: Itinerary[] = [];
   for (const raw of results) {
@@ -108,6 +109,9 @@ export function rankItineraries(
     }
   }
   itineraries.sort(COMPARE_BY[sort]);
-  const counts = { received: results.length, passed: itineraries.length, failed: results.length - itineraries.length };
+  // The page may have kept only the best `maxItems`; its counts cover every itinerary it found.
+  const received = parsed.received ?? results.length;
+  const passed = (parsed.passed ?? results.length) - (results.length - itineraries.length);
+  const counts = { received, passed, failed: received - passed };
   return { counts, itineraries: itineraries.slice(0, maxItems) };
 }

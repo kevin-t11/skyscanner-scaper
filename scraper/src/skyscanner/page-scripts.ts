@@ -4,6 +4,7 @@
  * They are serialized with `toPageExpression`, so their bodies must not use
  * anything from outside the function (type-only imports are fine).
  */
+import type { SortOrder } from "../types/itinerary";
 import type { ApiAgent, ApiItinerary, UnifiedSearchRequestBody, UnifiedSearchResponse } from "./unified-search-api";
 
 /** Builds a `Runtime.evaluate` expression that calls `pageFunction(args)` in the page. */
@@ -75,6 +76,16 @@ export interface UnifiedSearchStep {
 export interface UnifiedSearchPayload {
   results: ApiItinerary[];
   agents: ApiAgent[];
+  /** Itineraries found in the page, before `results` was cut to the best `maxItems`. */
+  received?: number;
+  /** Of `received`, those with a price. */
+  passed?: number;
+}
+
+export interface UnifiedSearchCollectArgs {
+  stateKey: string;
+  sort: SortOrder;
+  maxItems: number;
 }
 
 interface UnifiedSearchState {
@@ -123,14 +134,39 @@ export async function requestUnifiedSearchStepInPage(args: UnifiedSearchStepArgs
   };
 }
 
-/** Returns the merged results as JSON (one string crosses CDP faster than a large object) and frees the state. */
-export function collectUnifiedSearchInPage(args: { stateKey: string }): string {
+/**
+ * Returns the best `maxItems` priced itineraries as JSON and frees the state. Big return searches hold
+ * 2,000+ itineraries (~20 MB of JSON); ranking here keeps that off CDP. Price, duration and order
+ * follow `rankItineraries`, which normalizes and sorts the kept ones again.
+ */
+export function collectUnifiedSearchInPage(args: UnifiedSearchCollectArgs): string {
   const store = globalThis as unknown as Record<string, UnifiedSearchState | undefined>;
   const state = store[args.stateKey];
   delete store[args.stateKey];
+  const priced: { raw: ApiItinerary; price: number; durationMinutes: number; score: number }[] = [];
+  for (const raw of state?.results.values() ?? []) {
+    const bookable = (raw.pricingOptions ?? []).flatMap((option) => {
+      const agentId = option.agentIds?.[0] ?? option.items?.[0]?.agentId;
+      const amount = option.price?.amount;
+      return agentId && option.items?.[0]?.url && typeof amount === "number" ? [amount] : [];
+    });
+    const price = raw.price?.raw ?? (bookable.length ? Math.min(...bookable) : Number.POSITIVE_INFINITY);
+    if (!Number.isFinite(price)) continue;
+    const durationMinutes = (raw.legs ?? []).reduce((total, leg) => total + (leg.durationInMinutes ?? 0), 0);
+    priced.push({ raw, price, durationMinutes, score: raw.score ?? 0 });
+  }
+  type Priced = (typeof priced)[number];
+  const compare: Record<SortOrder, (a: Priced, b: Priced) => number> = {
+    best: (a, b) => b.score - a.score || a.price - b.price,
+    cheapest: (a, b) => a.price - b.price || a.durationMinutes - b.durationMinutes,
+    fastest: (a, b) => a.durationMinutes - b.durationMinutes || a.price - b.price,
+  };
+  priced.sort(compare[args.sort]);
   const payload: UnifiedSearchPayload = {
-    results: state ? [...state.results.values()] : [],
+    results: priced.slice(0, args.maxItems).map((item) => item.raw),
     agents: state ? [...state.agents.values()] : [],
+    received: state?.results.size ?? 0,
+    passed: priced.length,
   };
   return JSON.stringify(payload);
 }
