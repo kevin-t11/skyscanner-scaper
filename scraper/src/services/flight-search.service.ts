@@ -100,13 +100,13 @@ class BlockedMidSearchError extends SessionBlockedError {
   }
 }
 
-/** A dead proxy connection after the search was created: another session resumes the same search. */
+/** A dead proxy connection after the search was created: another session resumes it, with any flights found so far kept. */
 class NetworkMidSearchError extends SessionNetworkError {
   constructor(
-    message: string,
-    readonly sessionId: string,
+    readonly sessionId: string | undefined,
+    readonly partial?: FlightSearchResult,
   ) {
-    super(message);
+    super("search API unreachable: network error mid-search");
   }
 }
 
@@ -175,10 +175,8 @@ export class FlightSearchService implements FlightSearch {
         log.warn(`session ${session.id} failed: ${(error as Error).message}`);
         this.pool.retire(session, (error as Error).message);
         lastError = error as Error;
-        if (error instanceof BlockedMidSearchError && error.partial.counts.passed >= (partial?.counts.passed ?? 0)) {
-          partial = error.partial;
-        }
         if (error instanceof BlockedMidSearchError || error instanceof NetworkMidSearchError) {
+          if (error.partial && error.partial.counts.passed >= (partial?.counts.passed ?? 0)) partial = error.partial;
           resumeSessionId = error.sessionId ?? resumeSessionId;
         }
         if (attempt >= MAX_ATTEMPTS || deadlineAt - performance.now() < MIN_RETRY_MS) {
@@ -261,6 +259,7 @@ export class FlightSearchService implements FlightSearch {
       },
     };
     if (outcome.httpStatus === 403) throw new BlockedMidSearchError(result, outcome.resumeSessionId);
+    if (outcome.failure === "network") throw new NetworkMidSearchError(outcome.resumeSessionId, result);
     return result;
   }
 
@@ -402,10 +401,9 @@ export class FlightSearchService implements FlightSearch {
       if (outcome.resultCount === 0) throw new UpstreamError("search API returned invalid JSON");
     } else if (outcome.failure === "network") {
       // A dead proxy connection mid-search leaves a partial list; a fresh session usually completes it.
-      if (outcome.resumeSessionId) {
-        throw new NetworkMidSearchError("search API unreachable: network error mid-search", outcome.resumeSessionId);
-      }
-      throw new SessionNetworkError("search API unreachable: network error");
+      // With flights found, the caller builds the partial result and throws `NetworkMidSearchError` with it.
+      if (!outcome.resumeSessionId) throw new SessionNetworkError("search API unreachable: network error");
+      if (outcome.resultCount === 0) throw new NetworkMidSearchError(outcome.resumeSessionId);
     } else if (outcome.httpStatus !== 200) {
       throw new UpstreamError(`search API returned HTTP ${outcome.httpStatus}`);
     } else if (outcome.timedOut && outcome.resultCount === 0) {
